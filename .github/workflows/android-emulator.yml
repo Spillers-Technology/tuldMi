@@ -1,0 +1,82 @@
+name: Android x86_64 test APKs
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/**']
+    paths:
+      - '.github/workflows/android-emulator.yml'
+      - 'mobile/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TULDMI_ANDROID_TARGET: x86_64
+      RUSTUP_TOOLCHAIN: 1.101.0
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the emulator toolchain
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target x86_64-linux-android
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+          sdkmanager 'platform-tools' 'platforms;android-36' 'platforms;android-37.0' \
+            'build-tools;36.0.0' 'build-tools;37.0.0' 'ndk;27.2.12479018'
+          npm ci --no-audit --no-fund
+      - run: npm run android:test
+      - name: Build the isolated debug app
+        run: npm run android:apk
+      - name: Build the instrumentation APK and run JVM unit tests
+        run: |
+          source mobile/env.sh
+          cd mobile/src-tauri/gen/android
+          ./gradlew --no-daemon --console=plain :app:tasks --all > "$RUNNER_TEMP/tasks"
+          variant=$(awk 'tolower($1) ~ /^connected(x86_?64|x64)debugandroidtest$/ { print $1 }' "$RUNNER_TEMP/tasks")
+          [[ -n "$variant" && "$variant" != *$'\n'* ]]
+          variant=${variant#connected}
+          variant=${variant%AndroidTest}
+          ./gradlew --no-daemon --console=plain ":app:test${variant}UnitTest" \
+            ":app:assemble${variant}AndroidTest" -x ":app:rustBuild${variant}"
+      - name: Verify the application IDs, ABI and common debug signer
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          mkdir -p output
+          base=mobile/src-tauri/gen/android/app/build/outputs/apk
+          for apk in "$base"/*/debug/*.apk "$base"/androidTest/*/debug/*.apk; do
+            test -f "$apk" || continue
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            id=$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/badging")
+            case "$id" in
+              us.spillerstech.tuldmi.debug)
+                grep -E "^native-code: 'x86_64'[[:space:]]*$" "$RUNNER_TEMP/badging"
+                name=app ;;
+              us.spillerstech.tuldmi.debug.test) name=instrumentation ;;
+              *) echo "Unexpected package $id"; exit 1 ;;
+            esac
+            test ! -e "output/$name.apk"
+            "$tools/apksigner" verify --print-certs "$apk" | grep '^Signer #1 certificate SHA-256 digest:' > "$RUNNER_TEMP/$name.digest"
+            cp "$apk" "output/$name.apk"
+          done
+          cmp "$RUNNER_TEMP/app.digest" "$RUNNER_TEMP/instrumentation.digest"
+          cd output
+          echo "$GITHUB_SHA" > revision.txt
+          sha256sum app.apk instrumentation.apk revision.txt > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-x86_64-debug-tests
+          path: output/
+          if-no-files-found: error
+          retention-days: 5
