@@ -28,8 +28,7 @@ apk_info() {
     sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" <<<"$badging" | head -n 1
 }
 cert_sha256() {
-    "$tools/apksigner" verify --verbose --print-certs "$1" 2>&1 |
-        sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1
+    "$(dirname "$0")/apk-signer.sh" "$1"
 }
 
 old_version=$(apk_info "$old_apk")

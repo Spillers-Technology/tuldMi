@@ -72,7 +72,7 @@ jobs:
               *) echo "Unexpected package $id"; exit 1 ;;
             esac
             test ! -e "output/$name.apk"
-            "$tools/apksigner" verify --print-certs "$apk" | grep '^Signer #1 certificate SHA-256 digest:' > "$RUNNER_TEMP/$name.digest"
+            mobile/apk-signer.sh "$apk" | tee "$RUNNER_TEMP/$name.digest"
             cp "$apk" "output/$name.apk"
           done
           cmp "$RUNNER_TEMP/app.digest" "$RUNNER_TEMP/instrumentation.digest"
