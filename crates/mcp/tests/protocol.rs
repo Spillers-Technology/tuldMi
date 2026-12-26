@@ -12,9 +12,10 @@ use uuid::Uuid;
 const DAY: i64 = 86_400_000;
 
 // The test driver and the MCP executable are distinct Keychain clients.
-// Give only these binaries access to this synthetic item so a headless run
-// never waits for the interactive first-access prompt. Production profiles
-// still use the OS default access controls.
+// On an ephemeral hosted runner the ad-hoc binaries cannot interact with
+// Keychain permission dialogs. Only the synthetic, public test value below
+// can be read without a prompt there. The native engine tests still use
+// normal provisioning and the OS default protections.
 #[cfg(target_os = "macos")]
 struct FixtureKey(Uuid);
 
@@ -24,15 +25,17 @@ impl FixtureKey {
 
     fn create(dir: &Path) -> Self {
         let id = Uuid::new_v4();
-        let status = Command::new("/usr/bin/security")
-            .args(["add-generic-password", "-s", Self::SERVICE, "-a", &id.to_string()])
-            .arg("-T")
-            .arg(std::env::current_exe().unwrap())
-            .args(["-T", env!("CARGO_BIN_EXE_tuldmi-mcp")])
-            // A public fixture value, never a user's secret.
-            .args(["-w", &"x".repeat(64)])
-            .status()
-            .unwrap();
+        let mut create = Command::new("/usr/bin/security");
+        create.args(["add-generic-password", "-s", Self::SERVICE, "-a", &id.to_string()]);
+        if std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+            && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        {
+            create.arg("-A");
+        } else {
+            create.arg("-T").arg(std::env::current_exe().unwrap())
+                .args(["-T", env!("CARGO_BIN_EXE_tuldmi-mcp")]);
+        }
+        let status = create.args(["-w", &"x".repeat(64)]).status().unwrap();
         assert!(status.success(), "could not provision synthetic MCP fixture");
         let key = Self(id);
         std::fs::write(dir.join("tuldmi.key.pending"), id.as_bytes()).unwrap();
