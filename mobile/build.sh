@@ -27,8 +27,15 @@ for dir in "$main"/res/mipmap-*; do
     cp ../src-tauri/icons/icon.png "$dir/ic_launcher.png"
 done
 sed -i -e '/testInstrumentationRunner =/d' -e '/^    defaultConfig {/a\        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"' \
-       -e '/applicationIdSuffix = ".debug"/d' -e '/getByName("debug") {/a\            applicationIdSuffix = ".debug"' \
+       -e '/applicationIdSuffix =/d' \
        -e 's/enable = true/enable = false/' "$app/build.gradle.kts"
+# Set the suffix directly, independent of how the generator declares debug.
+cat >>"$app/build.gradle.kts" <<'GRADLE'
+
+android {
+    buildTypes.getByName("debug").applicationIdSuffix = ".debug"
+}
+GRADLE
 sed -i -E '/^(org.gradle.(workers.max|jvmargs|configuration-cache)|kotlin.compiler.execution.strategy)=/d' "$gen/gradle.properties"
 cat >>"$gen/gradle.properties" <<'PROPS'
 
@@ -38,7 +45,7 @@ kotlin.compiler.execution.strategy=in-process
 org.gradle.configuration-cache=false
 PROPS
 if [[ "$TULDMI_ANDROID_TARGET" == x86_64 ]]; then
-    "$cli" android build --ci --apk --debug --target x86_64
+    "$cli" android build --ci --apk --debug --split-per-abi --target x86_64
 else
     "$cli" android build --ci --apk --target aarch64
 fi

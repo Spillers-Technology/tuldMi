@@ -60,7 +60,9 @@ jobs:
           base=mobile/src-tauri/gen/android/app/build/outputs/apk
           for apk in "$base"/*/debug/*.apk "$base"/androidTest/*/debug/*.apk; do
             test -f "$apk" || continue
+            echo "Verifying $apk"
             "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            grep -E '^(package:|native-code:|instrumentation:)' "$RUNNER_TEMP/badging"
             id=$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/badging")
             case "$id" in
               us.spillerstech.tuldmi.debug)
