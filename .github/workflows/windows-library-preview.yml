@@ -1,26 +1,42 @@
 name: Windows shared library preview
 on:
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with Azure Artifact Signing (approved main or v* refs only)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/windows-library-preview.yml]
 permissions:
   contents: read
 jobs:
-  bundle:
+  build:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check requested signing ref
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:GITHUB_REF -cnotlike 'refs/tags/v*') {
+              throw 'Signing requires main or a version tag.'
+          }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: Install Vulkan SDK
         # Match run 49477411082. SDK 1.4.370 left ggml set_rows_*_rte
         # symbols unresolved with whisper-rs-sys 0.15.0.
         run: choco install vulkan-sdk --version=1.4.363.1 -y --no-progress
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Fetch pinned Windows speaker libraries
@@ -45,42 +61,178 @@ jobs:
           CARGO_TARGET_DIR: C:/tm-build
           CMAKE_GENERATOR: Ninja
         run: node scripts/build-sidecars.mjs
-      - name: Build preview installer
+      - name: Build unsigned desktop executable
         timeout-minutes: 90
         shell: pwsh
+        env:
+          CARGO_TARGET_DIR: C:/tm-build
+          CMAKE_GENERATOR: Ninja
         run: |
           $sdk = Get-Item C:/VulkanSDK/1.4.363.1 -ErrorAction Stop
           $env:VULKAN_SDK = $sdk.FullName
-          ./scripts/release.ps1 -TargetDir C:/tm-build
+          $env:PATH = "$(Join-Path $env:VULKAN_SDK 'Bin');$env:PATH"
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./node_modules/.bin/tauri.cmd build --no-bundle --config src-tauri/tauri.bundle.conf.json
+      - name: Stage unsigned executables
+        shell: pwsh
+        run: |
+          $stage = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'unsigned-windows')
+          Copy-Item -LiteralPath @(
+              'C:/tm-build/release/tuldmi.exe'
+              'src-tauri/binaries/tuldmi-mcp-x86_64-pc-windows-msvc.exe'
+              'src-tauri/binaries/tuldmi-speakers-x86_64-pc-windows-msvc.exe'
+          ) -Destination $stage.FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows/*.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  preview:
+    needs: build
+    if: ${{ !inputs.sign }}
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows
+      - name: Package unsigned preview
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
+          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
+              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
+          }
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/release.ps1 -BundleOnly -TargetDir C:/tm-build
       - name: Verify unsigned x64 preview installation
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $installer = "C:/tm-build/release/bundle/nsis/tuldMi_${version}_x64-vulkan-setup.exe"
-          $expected = (Get-Content "$installer.sha256" -Raw).Trim().Split()[0]
-          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Installer checksum mismatch' }
-          if ((Get-AuthenticodeSignature $installer).Status -ne 'NotSigned') { throw 'Unexpected preview signature' }
-          $install = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
-          if ($install.ExitCode -ne 0) { throw "Installer exited $($install.ExitCode)" }
-          $directory = Join-Path $env:LOCALAPPDATA 'tuldMi'
-          foreach ($binary in @('tuldmi.exe', 'tuldmi-mcp.exe', 'tuldmi-speakers.exe')) {
-              $file = Join-Path $directory $binary
-              $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($file))
-              try {
-                  [void]$reader.BaseStream.Seek(0x3c, [IO.SeekOrigin]::Begin)
-                  $header = $reader.ReadUInt32()
-                  [void]$reader.BaseStream.Seek($header, [IO.SeekOrigin]::Begin)
-                  if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "$binary is not an x64 PE executable" }
-              } finally { $reader.Dispose() }
-          }
-          foreach ($helper in @('tuldmi-mcp', 'tuldmi-speakers')) {
-              $actual = & (Join-Path $directory "$helper.exe") --version
-              if ($LASTEXITCODE -ne 0 -or $actual -ne "$helper $version") { throw "$helper version check failed" }
-          }
-      - uses: actions/upload-artifact@v4
+          ./scripts/verify-windows-release.ps1 -Installer $installer -Install -Unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tuldMi-Windows-x64-Vulkan-preview
           path: |
             C:/tm-build/release/bundle/nsis/*-vulkan-setup.exe*
             C:/tm-build/release/tuldmi.exe
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: inputs.sign && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-2022
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      expected-subject: ${{ steps.package.outputs.expected-subject }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows
+      - name: Stage prebuilt unsigned files and install the locked CLI
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
+          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
+              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
+          }
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install pinned Azure Artifact Signing client
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $package = 'microsoft.artifactsigning.client'
+          $version = '1.0.151'
+          $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.$version.nupkg" -OutFile $zip
+          $expected = 'BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ=='
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash
+          if ([Convert]::ToBase64String([Convert]::FromHexString($hash)) -cne $expected) {
+              throw 'Azure signing client package checksum mismatch.'
+          }
+          $client = Join-Path $env:RUNNER_TEMP $package
+          Expand-Archive -LiteralPath $zip -DestinationPath $client
+          $dlib = Get-Item -LiteralPath (Join-Path $client 'bin/x64/Azure.CodeSigning.Dlib.dll')
+          "TULDMI_SIGN_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign and package
+        id: package
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          TULDMI_SIGN_CI: '1'
+          TULDMI_SIGN_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          TULDMI_SIGN_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          TULDMI_SIGN_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          TULDMI_SIGN_EXPECTED_SUBJECT: ${{ vars.SIGNING_EXPECTED_SUBJECT }}
+        run: |
+          $subject = $env:TULDMI_SIGN_EXPECTED_SUBJECT
+          if ([string]::IsNullOrWhiteSpace($subject) -or $subject -match '[\r\n]') {
+              throw 'Configure the expected certificate subject as a single line.'
+          }
+          ./scripts/release.ps1 -BundleOnly -Sign -TargetDir C:/tm-build
+          "expected-subject=$subject" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-signed-verification-input
+          path: C:/tm-build/release/bundle/nsis/*-vulkan-setup.exe*
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-signed:
+    needs: sign
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-signed-verification-input
+          path: ${{ runner.temp }}/signed-windows
+      - name: Verify signed x64 installation
+        shell: pwsh
+        env:
+          TULDMI_SIGN_EXPECTED_SUBJECT: ${{ needs.sign.outputs.expected-subject }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = Join-Path $env:RUNNER_TEMP "signed-windows/tuldMi_${version}_x64-vulkan-setup.exe"
+          ./scripts/verify-windows-release.ps1 -Installer $installer -Install
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tuldMi-Windows-x64-Vulkan-signed
+          path: ${{ runner.temp }}/signed-windows/*-vulkan-setup.exe*
           if-no-files-found: error

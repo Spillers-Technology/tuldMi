@@ -109,14 +109,35 @@ installer. Prerequisites: `az login` as an identity holding **Artifact Signing C
 Profile Signer** on the profile, the Windows SDK SignTool (10.0.22621+), and
 `winget install -e --id Microsoft.Azure.ArtifactSigningClientTools`.
 
-The build directory's `release\tuldmi.exe` always reads NotSigned after a build (Tauri restores its unpatched
-output); the signed exe is the one inside the installer. Verify by installing
-(`setup.exe /S`) and running `Get-AuthenticodeSignature` on the installed
-`%LOCALAPPDATA%\tuldMi\tuldmi.exe`, `%LOCALAPPDATA%\tuldMi\tuldmi-mcp.exe` (the MCP server
-assistants launch; Smart App Control blocks it unsigned) **and**
-`%LOCALAPPDATA%\tuldMi\tuldmi-speakers.exe` (the speaker worker the app launches). Never describe a build as signed until the published asset
-verifies `Valid` with a timestamp. CI signing (an app-registration identity, as SpoolSmith does)
-is a v0.1.x item.
+Tauri restores the unsigned build executable after bundling. The signed app is inside
+the installer. Use `scripts/verify-windows-release.ps1 -Installer <installer.exe> -Install`
+on a clean Windows account with `TULDMI_SIGN_EXPECTED_SUBJECT` set to the expected
+certificate subject or exact `CN=...`. The check verifies the checksum and timestamped
+signatures on the installer, uninstaller, app and both helpers, then checks the
+architecture and helper versions.
+
+### GitHub Actions signing
+
+Configure the GitHub `release` environment with a required reviewer and deployment
+refs limited to `main` and `v*` tags. Set its `SIGNING_ACCOUNT`, `SIGNING_PROFILE`,
+`SIGNING_ENDPOINT` and `SIGNING_EXPECTED_SUBJECT` variables for the same account,
+profile, regional endpoint and certificate subject used locally.
+
+In Azure Cloud Shell (Bash), select the subscription containing `jdspille` and run
+`bash scripts/setup-azure-signing.sh` from a trusted copy of the repository. The
+script uses the repository's customized GitHub OIDC subject and grants the dedicated
+Entra identity the signer role on `primary-profile`. Save its three printed IDs as
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets in the
+GitHub `release` environment.
+
+Dispatch the [Windows workflow](../.github/workflows/windows-library-preview.yml)
+with `sign` enabled on `main` or a `v*` tag. Review the source ref before approving
+the `release` deployment. The build runner compiles and stages unsigned x64 executables.
+The protected runner uses OIDC to sign them and package the NSIS installer. A fresh
+runner verifies and silently installs the package without Azure access. Use the
+`tuldMi-Windows-x64-Vulkan-signed` artifact from the successful verification job
+for release acceptance. Dispatch with signing disabled on an RC branch to rehearse
+bundling and installation with the unsigned preview artifact.
 
 ## Publish
 
