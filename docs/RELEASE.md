@@ -29,6 +29,14 @@ Check the database, journal and audio directory for the synthetic markers. Withh
 key and verify that the app stops before capture and preserves the files. Test Keychain
 access from both the app and its helper after an update. On Android, run the instrumented
 VisitStore tests and follow the [phone checklist](../mobile/PHONE-TEST.md).
+The [hosted Android workflow](../.github/workflows/android-emulator.yml) tests a
+debug-signed APK pair on an isolated API 34 x86_64 emulator. Verify the release APK and
+same-signer upgrade separately on ARM64.
+
+The [desktop storage workflow](../.github/workflows/native-storage.yml) exercises each
+OS key store. On hosted Macs the MCP protocol tests open a synthetic protected library
+from a second process using the test executable's Keychain identity. Verify the installed
+helper's separate first-access prompt and persistence across updates on a signed-in Mac.
 
 Open a long history, switch days, expand clips, jump from search and select a range
 across the viewport. Confirm that older pages preserve position, live speech leaves the
@@ -60,14 +68,15 @@ Repeat on PulseAudio and PipeWire-Pulse. In a disposable session only, set
 `follows_virtual_default`. This changes the default to a new null output, restores the
 original default, then removes the pinned null output and verifies capture fails closed.
 
-With consent from everyone nearby, use a private
-session, low speaker volume and the built-in mic as default for the physical test. Set
+With consent from everyone nearby, use a private session, low speaker volume and the
+built-in mic as default for the physical test. Set
 `TULDMI_PULSE_TEST_SINK` and `TULDMI_PULSE_TEST_MIC` to those real device names,
 set `TULDMI_PULSE_CONSENT=yes` for this command only and replace `captures_virtual` with
 `captures_physical`. It plays two short tones and checks for both frequencies in order in
 memory on both paths. It prints frame counts only.
- Before publishing, also check a physical mic and
-headphones, switching outputs and unplugging pinned devices on a desktop. Verify pause,
+
+Before publishing, also check physical headphones, switching outputs and unplugging
+pinned devices on a desktop. Verify pause,
 minimize, close, playback and search on restart, including with a locked keyring.
 
 ## Build
