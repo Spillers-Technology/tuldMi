@@ -86,3 +86,45 @@ jobs:
           path: output/
           if-no-files-found: error
           retention-days: 5
+
+  instrumentation:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tuldMi-x86_64-debug-tests
+      - name: Exercise the protected library on an isolated API 34 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test "$(cat revision.txt)" = "$GITHUB_SHA"
+          image='system-images;android-34;default;x86_64'
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" 'emulator' 'platform-tools' "$image"
+          echo no | "$tools/avdmanager" create avd --name storage --package "$image"
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; fi
+          export ANDROID_SERIAL=emulator-5554
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd storage -port 5554 -accel on \
+            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            -memory 2048 -cores 2 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$pid" || { tail -20 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 34
+          adb install -t app.apk
+          adb install -t instrumentation.apk
+          adb shell am instrument -w -r us.spillerstech.tuldmi.debug.test/androidx.test.runner.AndroidJUnitRunner \
+            | tr -d '\r' | tee "$RUNNER_TEMP/results"
+          grep -Eq '^OK \(([1-9][0-9]+|9) tests\)' "$RUNNER_TEMP/results"
+          grep -Fx 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/results"
