@@ -49,6 +49,10 @@
               <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Download for Mac
             </a>
+            <a class="button ghost" href="android.html">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg>
+              Android APK preview
+            </a>
             <a class="button ghost" href="#privacy">What stays private <span aria-hidden="true">&rarr;</span></a>
           </div>
           <p class="hero-meta">Windows 11 x64, signed installer &middot; Intel and Apple Silicon Macs, macOS 15.4+ (preview) &middot; MIT licensed</p>
@@ -276,7 +280,7 @@
         <div><p class="eyebrow">Download</p><h2 id="download-title">Installed in<br><em>a minute.</em></h2></div>
         <p>Windows uses a signed per-user installer. macOS uses a disk image for your Mac&rsquo;s processor.</p>
       </div>
-      <p>Looking for the v0.7.0 shared library preview? The <a href="https://github.com/Spillers-Technology/tuldMi/blob/main/docs/SERVER.md">homelab setup guide</a> covers the preview client. The download buttons open the latest standard release. Intel Mac users on macOS 15.4 or later can get the <a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.7.0-20261205">separate Intel preview</a> with its own checksum.</p>
+      <p>Looking for the v0.7.0 shared library preview? The <a href="https://github.com/Spillers-Technology/tuldMi/blob/main/docs/SERVER.md">homelab setup guide</a> covers the preview client. The Windows and Apple Silicon buttons open the latest standard release. Intel Mac users on macOS 15.4 or later can get the <a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.7.0-20261205">separate Intel preview</a> with its own checksum.</p>
       <div class="install">
         <ol class="install-steps">
           <li><h3>Download</h3><p>the x64 Vulkan installer for Windows or the disk image for your Mac, along with its <code>.sha256</code> file.</p></li>
@@ -293,6 +297,7 @@ Get-FileHash $installer</pre>
 shasum -a 256 -c tuldMi_*.dmg.sha256</pre>
           <a class="button primary wide" href="https://github.com/Spillers-Technology/tuldMi/releases/latest">Get tuldMi for Windows <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="https://github.com/Spillers-Technology/tuldMi/releases/latest">Get tuldMi for Apple Silicon <span aria-hidden="true">&darr;</span></a>
+          <a class="button ghost wide" href="android.html">Android APK preview <span aria-hidden="true">&rarr;</span></a>
           <table class="platforms">
             <caption class="sr-only">Platform support</caption>
             <tbody>
@@ -300,6 +305,7 @@ shasum -a 256 -c tuldMi_*.dmg.sha256</pre>
               <tr><th scope="row">Windows 10 x64</th><td>Unverified</td></tr>
               <tr><th scope="row">macOS 15.4+, Apple Silicon</th><td class="yes">Preview</td></tr>
               <tr><th scope="row">macOS 15.4+, Intel</th><td class="yes"><a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.7.0-20261205">Preview</a></td></tr>
+              <tr><th scope="row">Android 10+, ARM64</th><td><a href="android.html">Synthetic data only</a></td></tr>
               <tr><th scope="row">Linux</th><td>Not yet</td></tr>
             </tbody>
           </table>
