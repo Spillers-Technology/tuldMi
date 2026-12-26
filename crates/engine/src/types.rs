@@ -209,7 +209,7 @@ pub struct Speaker {
 #[serde(rename_all = "camelCase")]
 pub struct AudioRef {
     pub asset_id: Uuid,
-    /// Absolute path to the Ogg Opus file.
+    /// Absolute path to the encrypted clip. Playback requests use the event ID.
     pub path: String,
     pub duration_ms: i64,
     pub bytes: i64,

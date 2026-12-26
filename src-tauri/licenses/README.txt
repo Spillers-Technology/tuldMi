@@ -16,6 +16,9 @@ Shipped inside the app or its helpers (compiled in):
 whisper.cpp / ggml               MIT            whisper.cpp-LICENSE.txt
 libopus                          BSD-3-Clause   opus-COPYING.txt
 SQLite                           Public domain  (no license text needed)
+SQLCipher (desktop)              BSD-3-Clause   sqlcipher.txt
+OpenSSL (Windows)                Apache-2.0     openssl.txt
+TanStack Virtual                 MIT            tanstack-virtual.txt
 sherpa-onnx (tuldmi-speakers)    Apache-2.0     Apache-2.0.txt
 ONNX Runtime 1.28.2              MIT            onnxruntime-LICENSE.txt, and the
                                                 libraries it bundles:

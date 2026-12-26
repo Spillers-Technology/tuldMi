@@ -75,7 +75,7 @@ function wav(samples: Float32Array): Blob {
 }
 
 class FixtureBackend extends DemoBackend {
-  constructor(private ev: SpeechEvent) {
+  constructor(private ev: SpeechEvent, private recording: Blob) {
     super({ still: true, empty: true });
   }
   override async listEvents() {
@@ -84,8 +84,9 @@ class FixtureBackend extends DemoBackend {
   override async getEvent() {
     return structuredClone(this.ev);
   }
-  override audioUrl(path: string) {
-    return path; // a blob: URL created above
+  override async playbackAudio(id: string) {
+    if (id === this.ev.id) return this.recording;
+    return super.playbackAudio(id);
   }
 }
 
@@ -93,7 +94,6 @@ export function Fixture() {
   const [store, setStore] = useState<AppStore | null>(null);
   useEffect(() => {
     const samples = synthesize();
-    const url = URL.createObjectURL(wav(samples));
     const now = Date.now();
     const id = "f1x7u4e0-0000-4000-8000-000000000001";
     const ev: SpeechEvent = {
@@ -104,7 +104,7 @@ export function Fixture() {
       startedAt: now - 60_000,
       endedAt: now - 60_000 + SECONDS * 1000,
       status: "done",
-      audio: { assetId: "a", path: url, durationMs: SECONDS * 1000, bytes: samples.length * 2, peaks: peaksOf(samples) },
+      audio: { assetId: "a", path: "", durationMs: SECONDS * 1000, bytes: samples.length * 2, peaks: peaksOf(samples) },
       audioExpired: false,
       segments: [
         { id: "g1", eventId: id, startMs: 0, endMs: 3400, text: "Dev fixture: a synthesized test tone, not a recording.", confidence: null, speaker: null },
@@ -114,13 +114,10 @@ export function Fixture() {
       modelId: null,
       error: null,
     };
-    const s = new AppStore(new FixtureBackend(ev));
+    const s = new AppStore(new FixtureBackend(ev, wav(samples)));
     void s.start();
     setStore(s);
-    return () => {
-      s.stop();
-      URL.revokeObjectURL(url);
-    };
+    return () => s.stop();
   }, []);
   if (!store) return null;
   return (

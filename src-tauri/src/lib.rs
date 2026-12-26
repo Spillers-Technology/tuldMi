@@ -3,7 +3,9 @@
 
 mod commands;
 mod events;
+#[cfg(not(target_os = "linux"))]
 mod icons;
+#[cfg(not(target_os = "linux"))]
 mod tray;
 mod window;
 
@@ -14,6 +16,7 @@ use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tuldmi_engine::engine::{Engine, EngineConfig};
 use tuldmi_engine::types::CaptureState;
@@ -31,7 +34,7 @@ pub struct AppState {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == PAUSE_ARG) {
                 let ack = args
@@ -48,17 +51,25 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
-        ))
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        toggle_pause(app);
-                    }
-                })
-                .build(),
-        )
+            if cfg!(target_os = "linux") {
+                None
+            } else {
+                Some(vec!["--minimized"])
+            },
+        ));
+    // The Linux webview handles pause while focused. Do not require an X11
+    // global shortcut manager to initialize on a Wayland desktop.
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                if event.state == ShortcutState::Pressed {
+                    toggle_pause(app);
+                }
+            })
+            .build(),
+    );
+    let app = builder
         .setup(|app| {
             if let Err(e) = setup(app.handle()) {
                 // Never leave capture running without a visible tray/window: stop the engine
@@ -94,6 +105,7 @@ pub fn run() {
             commands::update_settings,
             commands::list_events,
             commands::get_event,
+            commands::playback_audio,
             commands::search,
             commands::retry_event,
             commands::delete_event,
@@ -121,14 +133,12 @@ pub fn run() {
         });
 
     app.run(|app, event| match event {
-        // Windows are hidden, never closed, so a code-less request only happens if the last
-        // window goes away unexpectedly; keep running — capture lives in the tray.
-        RunEvent::ExitRequested {
-            code: None, api, ..
-        } => api.prevent_exit(),
-        // Explicit quit (tray, `quit_app`): shut the engine down *now*, while the event loop is
-        // still alive, so in-progress speech is flushed and persisted before teardown.
-        RunEvent::ExitRequested { code: Some(_), .. } => shutdown(app),
+        // A tray can keep the app running after its last window disappears.
+        // Linux always exits here, even if the window was destroyed unexpectedly.
+        #[cfg(not(target_os = "linux"))]
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        // Flush in-progress speech while the event loop is still alive.
+        RunEvent::ExitRequested { .. } => shutdown(app),
         // Fallback for exits that skip ExitRequested (e.g. Windows logoff, macOS log out).
         // Idempotent.
         RunEvent::Exit => shutdown(app),
@@ -219,7 +229,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     }
     // The main window is configured with `create: false` and built here, after the `--pause`
     // exit above, so asking a tuldMi that isn't running to pause never starts a WebView.
-    let config = app
+    let mut config = app
         .config()
         .app
         .windows
@@ -227,6 +237,11 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         .find(|w| w.label == "main")
         .cloned()
         .ok_or("main window missing from tauri.conf.json")?;
+    // Some Linux desktops have no tray host. Always create a visible control
+    // surface before starting capture, including old --minimized login entries.
+    if cfg!(target_os = "linux") {
+        config.visible = true;
+    }
     tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|w| w.build())
         .map_err(|e| e.to_string())?;
@@ -264,7 +279,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     if vad_model_path.is_none() {
         tracing::warn!("bundled Silero VAD model not found; using energy VAD");
     }
-    // The tray exists before the engine can start capturing, so recording is never invisible.
+    #[cfg(not(target_os = "linux"))]
     tray::create(app).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     mac_menu(app).map_err(|e| e.to_string())?;
@@ -289,8 +304,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         _log_guard: guard,
     });
 
-    tray::update(app, &engine.status());
+    events::update_indicator(app, &engine.status());
 
+    #[cfg(not(target_os = "linux"))]
     if let Err(e) = register_shortcut(app, None, &settings.pause_shortcut) {
         tracing::warn!(error = %e, "pause shortcut not registered");
     }
@@ -299,7 +315,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     }
 
     let minimized = std::env::args().any(|a| a == "--minimized");
-    if !(minimized && settings.onboarding_complete) {
+    if cfg!(target_os = "linux") || !minimized || !settings.onboarding_complete {
         window::show_main(app);
     }
     // macOS CI waits for this line: setup got all the way through.
@@ -371,6 +387,7 @@ pub fn engine(app: &AppHandle) -> Arc<Engine> {
 
 /// Global shortcut / tray action. Before onboarding is done there is nothing to pause, so it
 /// just brings the window forward.
+#[cfg(not(target_os = "linux"))]
 pub fn toggle_pause(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -401,6 +418,7 @@ pub fn toggle_pause(app: &AppHandle) {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn register_shortcut(app: &AppHandle, old: Option<&str>, new: &str) -> Result<(), String> {
     let gs = app.global_shortcut();
     if let Some(old) = old.filter(|o| !o.is_empty()) {

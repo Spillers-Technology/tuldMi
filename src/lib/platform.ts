@@ -1,10 +1,21 @@
-export function isMac(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const p = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "";
-  return /mac/i.test(p);
+function platform(): string {
+  if (typeof navigator === "undefined") return "";
+  return (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "";
 }
 
-/** Where the always-visible status icon lives: the menu bar on macOS, the tray elsewhere. */
+export function isMac(): boolean {
+  return /mac/i.test(platform());
+}
+
+export function isLinux(): boolean {
+  return /^linux/i.test(platform());
+}
+
+export function isWindows(): boolean {
+  return /^win/i.test(platform());
+}
+
+/** Status icon location on desktops with a tray. */
 export function trayWord(): "menu bar" | "tray" {
   return isMac() ? "menu bar" : "tray";
 }

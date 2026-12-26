@@ -31,6 +31,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:TULDMI_SHERPA_ARCHIVE = $archive
           node scripts/sherpa-libs.mjs
+      - name: Test encrypted migration and DPAPI recovery
+        timeout-minutes: 35
+        env:
+          CARGO_TARGET_DIR: C:/tm-build
+          CMAKE_GENERATOR: Ninja
+        run: cargo test --locked -p tuldmi-engine --no-default-features --lib storage::
       - name: Build desktop helpers
         timeout-minutes: 45
         env:

@@ -20,6 +20,51 @@
 7. A release-gate adversarial review (Codex Astra, review-only) of the diff since the last tag,
    findings adjudicated in `docs/dev-process.md`.
 
+## Storage and timeline checks
+
+Use a disposable OS account and fictional speech on each target. Upgrade a closed plaintext
+library with queued, transcribed and expired events. Check search, replay, MCP permissions,
+retention and restart. On a copy, interrupt conversion, reopen and verify the same records.
+Check the database, journal and audio directory for the synthetic markers. Withhold the OS
+key and verify that the app stops before capture and preserves the files. Test Keychain
+access from both the app and its helper after an update. On Android, run the instrumented
+VisitStore tests and follow the [phone checklist](../mobile/PHONE-TEST.md).
+
+Open a long history, switch days, expand clips, jump from search and select a range
+across the viewport. Confirm that older pages preserve position, live speech leaves the
+reader in place, and End returns to the newest clip.
+
+## Linux preview
+
+Build the [Debian package](INSTALL.md#linux) on Debian 12 x86-64. For a debug package,
+pass `--debug` to `scripts/linux-deb.sh` and look in `target/debug/bundle/deb/`.
+The default package must link `libvulkan.so.1` and depend on `libvulkan1`. Run
+[GPU validation](GPU.md#linux-build-and-validation) on a real Linux GPU. Save the package
+before repeating with `--cpu-only`, which must omit the Vulkan link and loader dependency.
+Inspect package dependencies and verify that the app, MCP helper, speaker worker,
+classifier, labels, VAD model and license notices are present.
+
+Use a disposable desktop session with its own audio server. With a virtual output and
+a virtual microphone remapped from its monitor, make that mic the session default.
+Run the following in the same session, substituting the virtual device names.
+
+```sh
+export RUSTUP_TOOLCHAIN=stable
+export LIBCLANG_PATH="$(llvm-config --libdir)"
+TULDMI_PULSE_TEST_SINK=simSpeaker TULDMI_PULSE_TEST_MIC=simMic \
+  cargo test --locked -p tuldmi-engine --test linux_pulse captures_virtual -- --ignored
+```
+
+Repeat on PulseAudio and PipeWire-Pulse. With consent from everyone nearby, use a private
+session, low speaker volume and the built-in mic as default for the physical test. Set
+`TULDMI_PULSE_TEST_SINK` and `TULDMI_PULSE_TEST_MIC` to those real device names,
+set `TULDMI_PULSE_CONSENT=yes` for this command only and replace `captures_virtual` with
+`captures_physical`. It plays two short tones and checks for both frequencies in order in
+memory on both paths. It prints frame counts only.
+ Before publishing, also check a physical mic and
+headphones, switching outputs and unplugging pinned devices on a desktop. Verify pause,
+minimize, close, playback and search on restart, including with a locked keyring.
+
 ## Build
 
 The default macOS desktop build includes Metal. Its workflow checks framework linkage,

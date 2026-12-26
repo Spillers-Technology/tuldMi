@@ -126,25 +126,54 @@ struct Credentials {
 }
 #[derive(Default)]
 pub struct RemoteAuth {
-    config: Option<(String, String)>,
+    config: Option<(String, String, String)>,
+    selected: Option<RemoteTranscription>,
     token_endpoint: String,
     device: Option<Device>,
     credentials: Option<Credentials>,
     revision: u64,
 }
 impl RemoteAuth {
+    /// Atomically switch the configured remote destination. Retire both completed
+    /// credentials and an in-flight device grant before acknowledging the change.
+    pub fn select_config(&mut self, config: Option<&RemoteTranscription>) {
+        if self.selected.as_ref() == config {
+            return;
+        }
+        self.selected = config.cloned();
+        self.config = None;
+        self.token_endpoint.clear();
+        self.device = None;
+        self.credentials = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub fn credentials_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub fn settings_changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    fn authorize_dispatch(&self, config: &RemoteTranscription, revision: u64) -> Result<()> {
+        if self.selected.as_ref() != Some(config) || self.revision != revision {
+            return Err(error("server transcription settings changed; audio remains queued"));
+        }
+        Ok(())
+    }
     fn matches(&self, c: &RemoteTranscription) -> bool {
         self.config
             .as_ref()
-            .is_some_and(|(issuer, id)| issuer == &c.issuer && id == &c.client_id)
+            .is_some_and(|(issuer, id, endpoint)| {
+                issuer == &c.issuer && id == &c.client_id && endpoint == &c.endpoint
+            })
     }
     pub fn begin(&mut self, config: &RemoteTranscription) -> Result<DeviceLogin> {
+        if self.selected.as_ref() != Some(config) {
+            return Err(error("server transcription settings changed; select it again"));
+        }
         validate(config)?;
         if config.authentication != RemoteAuthentication::Authentik {
             return Err(error(
@@ -191,7 +220,12 @@ impl RemoteAuth {
         if verification.origin() != issuer.origin() {
             return Err(error("sign-in URL origin mismatch"));
         }
-        self.config = Some((config.issuer.clone(), config.client_id.clone()));
+        self.config = Some((
+            config.issuer.clone(),
+            config.client_id.clone(),
+            config.endpoint.clone(),
+        ));
+        self.selected = Some(config.clone());
         self.token_endpoint = discovery.token_endpoint;
         self.credentials = None;
         let interval = device.interval.clamp(5, 60);
@@ -338,6 +372,7 @@ impl RemoteProvider {
         language: Option<&str>,
         token: &str,
         job: Option<&crate::storage::Job>,
+        dispatch_revision: Option<u64>,
     ) -> Result<Transcript> {
         let part = multipart::Part::bytes(wav(samples))
             .file_name("speech.wav")
@@ -378,11 +413,19 @@ impl RemoteProvider {
             endpoint.set_path("/v1/library/transcriptions");
             receipt = Some(job.event_id);
         }
-        let response = self
+        let request = self
             .http
             .post(endpoint)
             .bearer_auth(token)
-            .multipart(form)
+            .multipart(form);
+        if let Some(revision) = dispatch_revision {
+            // This check is the upload's linearization point. A settings change
+            // invalidates the selected config/revision under the same auth mutex.
+            // After authorization, the request is in flight; don't hold the lock
+            // while waiting for the server response.
+            self.auth.lock().authorize_dispatch(&self.config, revision)?;
+        }
+        let response = request
             .send()
             .map_err(|_| {
                 error("transcription service unreachable or timed out; audio remains queued")
@@ -471,8 +514,16 @@ impl RemoteProvider {
                 language: language.filter(|l| *l != "auto").map(str::to_owned),
             });
         }
-        let token = self.auth.lock().bearer(&self.config)?;
-        self.transcribe_with_token(samples, language, &token, job)
+        // Refresh may take time; after it returns, recheck the revision at the
+        // dispatch boundary so a concurrent opt-out cannot authorize a stale upload.
+        let mut auth = self.auth.lock();
+        if auth.selected.as_ref() != Some(&self.config) {
+            return Err(error("server transcription settings changed; audio remains queued"));
+        }
+        let token = auth.bearer(&self.config)?;
+        let revision = auth.revision();
+        drop(auth);
+        self.transcribe_with_token(samples, language, &token, job, Some(revision))
     }
 }
 
@@ -737,7 +788,7 @@ mod tests {
             auth: Arc::new(Mutex::new(RemoteAuth::default())),
         };
         let result = provider
-            .transcribe_with_token(&vec![0.1; 1600], Some("en"), "fixture-api-key", None)
+            .transcribe_with_token(&vec![0.1; 1600], Some("en"), "fixture-api-key", None, None)
             .unwrap();
         assert_eq!(result.language.as_deref(), Some("en"));
         assert_eq!(result.segments[0].end_ms, 100);
@@ -792,7 +843,12 @@ mod tests {
             authentication: RemoteAuthentication::Authentik,
         };
         let mut auth = RemoteAuth {
-            config: Some((config.issuer.clone(), config.client_id.clone())),
+            config: Some((
+                config.issuer.clone(),
+                config.client_id.clone(),
+                config.endpoint.clone(),
+            )),
+            selected: Some(config.clone()),
             ..Default::default()
         };
         auth.save(Token {
@@ -833,5 +889,65 @@ mod tests {
             c.endpoint = bad.into();
             assert!(validate(&c).is_err());
         }
+    }
+
+    fn authentik_config(endpoint: &str) -> RemoteTranscription {
+        RemoteTranscription {
+            endpoint: endpoint.into(),
+            model: "base.en".into(),
+            issuer: "https://auth.example/application/o/tuldmi/".into(),
+            client_id: "desktop".into(),
+            library_device: None,
+            authentication: RemoteAuthentication::Authentik,
+        }
+    }
+
+    #[test]
+    fn changing_remote_endpoint_invalidates_tokens_and_pending_device_login() {
+        let old = authentik_config("https://one.example/v1/audio/transcriptions");
+        let new = authentik_config("https://two.example/v1/audio/transcriptions");
+        let mut auth = RemoteAuth::default();
+        auth.select_config(Some(&old));
+        auth.config = Some((old.issuer.clone(), old.client_id.clone(), old.endpoint.clone()));
+        auth.token_endpoint = "https://auth.example/token".into();
+        auth.device = Some(Device {
+            code: "pending-device-code".into(),
+            expires: Instant::now() + Duration::from_secs(300),
+            next_poll: Instant::now(),
+            interval: Duration::from_secs(5),
+        });
+        auth.save(Token {
+            access_token: "old-access-token".into(),
+            refresh_token: Some("old-refresh-token".into()),
+            expires_in: 600,
+        });
+
+        auth.select_config(Some(&new));
+
+        assert!(auth.credentials.is_none());
+        assert!(auth.device.is_none());
+        assert!(auth.token_endpoint.is_empty());
+        assert!(auth.bearer(&old).is_err());
+        assert!(auth.poll(&new).is_err());
+    }
+
+    #[test]
+    fn stale_remote_provider_refuses_dispatch_after_settings_change() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}/v1/audio/transcriptions", listener.local_addr().unwrap());
+        let config = authentik_config(&endpoint);
+        let mut state = RemoteAuth::default();
+        state.select_config(Some(&config));
+        let revision = state.revision();
+        state.settings_changed();
+        let auth = Arc::new(Mutex::new(state));
+        let provider = RemoteProvider::new(config, auth).unwrap();
+
+        assert!(provider
+            .transcribe_with_token(&vec![0.1; 1600], Some("en"), "fixture-token", None, Some(revision))
+            .is_err());
+        assert!(matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock));
     }
 }

@@ -22,12 +22,13 @@ exactly what happens to your audio, in plain terms, and what tuldMi does **not**
 In the default local mode, everything stays on your computer unless you enable AI assistant access (below).
 
 Paths below are for Windows; on macOS the folder is
-`~/Library/Application Support/com.spillerstech.tuldmi/`.
+`~/Library/Application Support/com.spillerstech.tuldmi/`. The Linux preview uses
+`$XDG_DATA_HOME/com.spillerstech.tuldmi/`, normally `~/.local/share/com.spillerstech.tuldmi/`.
 
 | What | Where (Windows) |
 |---|---|
 | Transcripts, settings, index | `%APPDATA%\com.spillerstech.tuldmi\tuldmi.db` |
-| Retained speech audio | `%APPDATA%\com.spillerstech.tuldmi\audio\` (Ogg Opus files) |
+| Retained speech audio | `%APPDATA%\com.spillerstech.tuldmi\audio\` (encrypted Ogg Opus in the next desktop build) |
 | Transcription and speaker models | `%APPDATA%\com.spillerstech.tuldmi\models\` |
 | Logs | `%APPDATA%\com.spillerstech.tuldmi\logs\` — technical events only, never transcript text or audio |
 
@@ -45,9 +46,9 @@ Settings → Privacy & data → *Open data folder* takes you there.
   last 30 days; the other side of calls (Remote) and audio are separate opt-ins, and Remote is
   other people's words, so include it only with their agreement. Turning access off takes effect
   on the assistant's next request, and also turns Remote and audio off. `tuldmi-mcp` logs which
-  tool ran and how many results, never what was asked or said. An assistant that can read files
-  on your computer can open the data folder directly whatever this setting says, because the
-  history isn't encrypted yet. Details: [mcp.md](mcp.md).
+  tool ran and how many results, never what was asked or said. Software running as you may also be able to
+  request the local keys or read an unlocked session outside MCP. Give that access only to
+  software you trust. Details in [the assistant guide](mcp.md).
 
 ### Optional server processing
 
@@ -57,8 +58,10 @@ browser; tokens stay in memory, never SQLite, settings or logs. Sign in again af
 The library, capture, playback and durable queue remain on this device. Failed uploads remain
 queued and retain audio. **Use local processing** stops future uploads; an upload already in
 flight can finish. Already-uploaded audio is subject to the server operator's policies. The
-included worker does not archive recordings or transcripts and cleans up temporary uploads
-after each request. This cannot guarantee another server's behavior or infrastructure policies.
+included worker cleans up temporary uploads after each request. Only the shared library
+endpoint archives recordings and transcripts. After deletion or expiry it keeps the account
+identifier and clip UUID to prevent retries from restoring that clip. Device encryption does
+not protect the shared server or its backups. This cannot guarantee another server's behavior or infrastructure policies.
 See [server setup](SERVER.md).
 
 ### Optional OpenAI processing
@@ -91,11 +94,12 @@ See [cloud costs and setup](CLOUD-COSTS.md).
 
 ## Always visible, always stoppable
 
-- The tray icon shows whether tuldMi is recording, paused, or having device trouble.
-- Pause from the tray, the main window, or the global shortcut (default **Ctrl+Shift+`** on Windows, **⌥⌘`** on a Mac).
+- On Windows and macOS the tray or menu bar icon shows whether tuldMi is recording, paused, or having device trouble.
+- Pause from the main window on every desktop. Windows and macOS also offer a global shortcut (default **Ctrl+Shift+`** on Windows, **⌥⌘`** on a Mac).
   Paused means the devices are closed — nothing is captured at all.
-- Closing the window does not stop recording; the first time, tuldMi tells you so and offers to
-  pause.
+- On Windows and macOS, closing the window keeps recording. The first time, tuldMi offers to pause.
+- On Linux, minimizing keeps recording and closing the window stops it. The window title
+  shows capture status. The pause shortcut works while the window has focus.
 - tuldMi has no hidden or covert mode and never will.
 
 ## Your responsibility
@@ -105,16 +109,55 @@ recorded, and many workplaces have policies about recording calls and meetings. 
 responsible for complying with the laws and policies that apply to you.** When in doubt, tell
 people you're using tuldMi, or pause it.
 
-## Not yet (honest limits of 0.6.0)
+## Local encryption
 
-- **No encryption at rest.** The database and audio files are protected only by your OS
-  account and disk encryption (e.g. BitLocker, FileVault). Anyone with access to your user account can read
-  them. Database encryption (SQLCipher) and per-file audio encryption with OS-keychain keys are
-  planned; tuldMi will not show a password or "encrypted" toggle until that actually protects
-  the data.
-- Temporary audio buffers live in process memory only; tuldMi does not write unencrypted temp
-  files outside its data folder, but memory is not locked against paging to the system page
-  file.
+**Desktop, next release.** The app encrypts transcripts, settings, search indexes and the
+recording queue in SQLCipher. It encrypts each retained audio clip separately with AES-256-GCM.
+Playback and transcription open the clip in memory. Filenames, directory dates, sizes, file
+times, downloaded models and technical logs remain visible. Older desktop releases, including
+the 0.7.0 preview, rely on OS account and disk protection.
+
+- **Windows** uses [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+  under your Windows account to protect the randomly generated library keys.
+- **macOS** keeps the keys in your login Keychain. Your Mac may ask for permission when
+  tuldMi or its optional assistant helper needs the keys, particularly after an update.
+- **Linux preview** stores the library keys in the desktop Secret Service. Unlock your
+  keyring before starting the app. Retain the keyring and data directory together.
+- **Android alpha** uses [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+  to wrap a separate key for each installation. Visit headers, audio and transcript details
+  are encrypted before SQLite sees them. IDs, relationships, lengths and processing states
+  remain visible. Screen unlock controls access to the interface. Recording and queued work
+  can continue with the screen locked. See [Android setup](android.html).
+
+### Upgrading and keeping access
+
+Quit the old app and its assistant helper first. Keep a protected backup of the closed
+library until you verify playback and search. The first desktop launch needs space for
+another database and the largest clip. It converts existing recordings and checks the
+encrypted database before replacing the old one. Until that finishes, some original files
+can still be readable. If interrupted, reopen the new version with the same account.
+Keep the entire folder together, including `tuldmi.key` or `tuldmi.key.pending`.
+Avoid downgrading or renaming files inside it.
+
+If a damaged recording, incomplete file or filesystem link blocks conversion, the app
+stops before replacing the database. Keep a protected copy of the whole folder, including
+any `.part` files and the pending key. Restore the matching original file from your
+pre-upgrade backup or get help identifying it. Do not discard the pending key, even if
+the database still looks unencrypted. Some clips may already need it.
+
+A folder copy alone is insufficient for recovery. Keep your original account and OS key
+store available. A lost key can make the history permanently unreadable. tuldMi has no
+recovery key and stops if it cannot unlock the library. For a portable copy of your words,
+export them while you still have access and protect the exported file separately.
+
+### What remains exposed
+
+Encryption protects stored content against someone who only obtains the files. Software
+running as you, anyone using the unlocked app and a compromised device can still access
+content. Memory may be paged to disk. Keep device encryption and screen lock enabled.
+Copies in older backups, filesystem snapshots, clipboard history, exports, shared libraries,
+assistant responses and remote processing services have their own protections. Upgrading
+cannot erase old data from snapshots or guarantee secure erasure on flash storage.
 
 ## Music detection
 

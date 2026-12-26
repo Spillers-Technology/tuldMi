@@ -1,7 +1,7 @@
 import { Minus, Search, Square, X, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { windowControls } from "../../lib/window";
-import { isMac } from "../../lib/platform";
+import { isLinux, isMac } from "../../lib/platform";
 import { Tooltip } from "../ui/Tooltip";
 import { Keys } from "../ui/Kbd";
 import { Logo } from "./Logo";
@@ -58,7 +58,7 @@ export function Titlebar({ demo, onSearch, title }: { demo: boolean; onSearch?: 
             <WinButton label={maximized ? "Restore" : "Maximize"} onClick={() => void windowControls.toggleMaximize()}>
               {maximized ? <Copy size={12} strokeWidth={1.5} className="-scale-x-100" /> : <Square size={12} strokeWidth={1.5} />}
             </WinButton>
-            <WinButton label="Close to tray" onClick={() => void windowControls.close()} danger>
+            <WinButton label={isLinux() ? "Quit tuldMi and stop recording" : "Close to tray"} onClick={() => void windowControls.close()} danger>
               <X size={16} strokeWidth={1.5} />
             </WinButton>
           </div>

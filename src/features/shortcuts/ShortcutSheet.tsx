@@ -1,3 +1,4 @@
+import { isLinux } from "../../lib/platform";
 import { Dialog } from "../../components/ui/Dialog";
 import { KeyAlternatives, Keys } from "../../components/ui/Kbd";
 import { useSettings } from "../../state/hooks";
@@ -45,7 +46,7 @@ export function ShortcutSheet() {
           <div className="col-span-2 flex items-center justify-between rounded-lg border border-accent-line bg-accent-soft px-3.5 py-2.5 max-[700px]:col-span-1">
             <div>
               <div className="text-base font-semibold text-text">Pause or resume recording</div>
-              <div className="text-sm text-muted">Works system-wide, even when tuldMi is hidden.</div>
+              <div className="text-sm text-muted">{isLinux() ? "Works while tuldMi has focus." : "Works system-wide, even when tuldMi is hidden."}</div>
             </div>
             <Keys combo={settings.pauseShortcut} />
           </div>

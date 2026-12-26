@@ -1,6 +1,6 @@
-/** Retire a prepared transcript when the app receives a newer clipboard request. */
+/** Retire pending and prepared text on a newer clipboard request or a history deletion. */
 export const CLIPBOARD_INTENT = "tuldmi:clipboard-intent";
 
-export function announceClipboardIntent() {
+export function retirePreparedTranscript() {
   window.dispatchEvent(new Event(CLIPBOARD_INTENT));
 }

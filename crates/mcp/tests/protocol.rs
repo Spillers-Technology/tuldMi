@@ -31,7 +31,7 @@ fn history() -> History {
     let audio = b"OggS synthetic audio".to_vec();
     let clip = dir.path().join("audio").join("remote.ogg");
     std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
-    std::fs::write(&clip, &audio).unwrap();
+    store.write_audio(&clip, audio.clone()).unwrap();
     let add = |source, at: i64, text: &str, audio: Option<NewAudio>| {
         let event = store.insert_event(&NewEvent { session_id: session.id, source, started_at: at, ended_at: at + 5_000, audio }).unwrap();
         store.save_transcript(event.id, &[NewSegment { start_ms: 0, end_ms: 5_000, text: text.into(), confidence: None , speaker_id: None}], Some("en"), "tiny").unwrap();

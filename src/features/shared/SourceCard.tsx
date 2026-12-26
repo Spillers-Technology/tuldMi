@@ -1,7 +1,7 @@
 import { AlertTriangle, Mic, Monitor } from "lucide-react";
 import type { DeviceInfo, Settings, Source, SourceStatus } from "../../lib/ipc/types";
 import { useLevels } from "../../state/hooks";
-import { isMac } from "../../lib/platform";
+import { isLinux, isMac } from "../../lib/platform";
 import { LiveMeter } from "../../components/viz/LiveMeter";
 import { Select, Switch } from "../../components/ui/controls";
 
@@ -36,14 +36,18 @@ export function SourceCard({
     ? me
       ? "If the level stays flat while you talk, allow tuldMi in System Settings › Privacy & Security › Microphone."
       : "macOS asks for permission the first time. If the level stays flat while audio plays, allow tuldMi in System Settings › Privacy & Security › Screen & System Audio Recording."
-    : null;
+    : isLinux() && !demo
+      ? me
+        ? "If the level stays flat, check microphone access and mute settings in your desktop’s sound controls."
+        : "Select the output playing your audio. System capture uses its monitor through PulseAudio or PipeWire’s PulseAudio service."
+      : null;
   const enabled = me ? settings.micEnabled : settings.systemEnabled;
   const deviceId = me ? settings.micDeviceId : settings.systemDeviceId;
   const kind = me ? "input" : "output";
   const list = (devices ?? []).filter((d) => d.kind === kind);
   const def = list.find((d) => d.isDefault);
   const options = [
-    { value: DEFAULT, label: `System default${def ? ` — ${def.name}` : ""}`, hint: `Follows ${mac ? "macOS" : "Windows"} when you switch devices` },
+    { value: DEFAULT, label: `System default${def ? ` — ${def.name}` : ""}`, hint: isLinux() ? "Use the default device from your sound settings" : `Follows ${mac ? "macOS" : "Windows"} when you switch devices` },
     ...list.map((d) => ({ value: d.id, label: d.name })),
   ];
   const sum = summary[source];

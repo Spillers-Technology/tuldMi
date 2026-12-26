@@ -1,0 +1,209 @@
+package us.spillerstech.tuldmi
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.PersistableBundle
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
+
+class MainActivity : TauriActivity() {
+    private val session by lazy { VisitSession.get(applicationContext) }
+    private val keyguard by lazy { checkNotNull(getSystemService(KeyguardManager::class.java)) }
+    @Volatile private var unlocked = false
+    @Volatile private var visible = false
+    @Volatile private var message: String? = null
+    private var authenticating = false
+    private var startOnResume = false
+    private var browser: WebView? = null
+    private var coverGeneration = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onWebViewCreate(webView: WebView) {
+        super.onWebViewCreate(webView)
+        browser = webView
+        webView.settings.apply {
+            allowFileAccess = false
+            allowContentAccess = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        webView.isSaveEnabled = false
+        webView.importantForAutofill = WebView.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        // No remote navigation or frames. See the navigation guard and CSP in src-tauri.
+        webView.addJavascriptInterface(Bridge(), "TuldMi")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        if (allowed()) browser?.alpha = 1f
+        if (startOnResume) startIfReady()
+    }
+
+    override fun onPause() {
+        visible = false
+        session.stopPlayback()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        // A paused renderer can retain the old transcript until its next frame.
+        coverGeneration++
+        browser?.alpha = 0f
+        lock()
+        super.onStop()
+    }
+
+    private fun lock() {
+        unlocked = false
+        startOnResume = false
+        message = null
+        session.stopPlayback()
+    }
+
+    private fun allowed() = visible && unlocked && keyguard.isDeviceSecure && !keyguard.isDeviceLocked
+
+    // The system owns the credential UI. A cancelled prompt never reveals history.
+    @Suppress("DEPRECATION")
+    private fun authenticate() {
+        if (authenticating || !visible || allowed()) return
+        val intent = keyguard.createConfirmDeviceCredentialIntent("Unlock tuldMi", "Access local visits")
+        if (intent == null || !keyguard.isDeviceSecure) {
+            message = "Set a secure screen lock in Android settings first."
+            return
+        }
+        authenticating = true
+        launchActivityForResult(intent) { result ->
+            if (!authenticating) return@launchActivityForResult
+            authenticating = false
+            unlocked = result?.resultCode == RESULT_OK && keyguard.isDeviceSecure && !keyguard.isDeviceLocked
+            message = if (unlocked) null else "Visits are still locked."
+            if (unlocked) {
+                if (visible) browser?.alpha = 1f
+                session.kick()
+            }
+        }
+    }
+
+    private fun granted(permission: String) =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestStart() {
+        val missing = buildList {
+            if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (missing.isEmpty()) startIfReady()
+        else requestPermissions(missing.toTypedArray()) {
+            if (!unlocked) return@requestPermissions
+            if (visible) startIfReady() else startOnResume = true
+        }
+    }
+
+    private fun startIfReady() {
+        startOnResume = false
+        if (!allowed()) return
+        try {
+            session.start()
+        } catch (_: Exception) {
+            message = "Visit could not start. Check microphone and notification access."
+        }
+    }
+
+    private fun copy(id: Long, plain: Boolean) {
+        val clip = ClipData.newPlainText("Visit", session.transcript(id, plain))
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        if (!allowed()) return
+        checkNotNull(getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+        message = "Transcript copied."
+    }
+
+    private inner class Bridge {
+        @JavascriptInterface fun lockedScreenReady() {
+            runOnUiThread {
+                val view = browser ?: return@runOnUiThread
+                if (!visible || unlocked || view.alpha != 0f) return@runOnUiThread
+                view.postVisualStateCallback(coverGeneration, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (visible && requestId == coverGeneration) view.alpha = 1f
+                    }
+                })
+            }
+        }
+
+        private fun locked() = JSONObject().put("locked", true)
+            .put("message", message ?: JSONObject.NULL).toString()
+
+        @JavascriptInterface fun snapshot(): String {
+            if (!allowed()) return locked()
+            return try {
+                val result = session.snapshot()
+                    .put("locked", false)
+                    .put("mic", granted(Manifest.permission.RECORD_AUDIO))
+                    .put("notifications", checkNotNull(getSystemService(NotificationManager::class.java)).areNotificationsEnabled())
+                    .put("model", NativeSpeech.status(applicationContext))
+                    .put("message", message ?: NativeSpeech.failure ?: JSONObject.NULL)
+                    .toString()
+                if (allowed()) result else locked()
+            } catch (_: Exception) {
+                unlocked = false
+                session.stopPlayback()
+                message = "Cannot open encrypted visits. Check storage and unlock again."
+                locked()
+            }
+        }
+
+        @JavascriptInterface fun action(name: String, arg: String) {
+            runOnUiThread {
+                try {
+                    if (name == "unlock") authenticate()
+                    else if (allowed()) {
+                        message = null
+                        when (name) {
+                            "lock" -> lock()
+                            "start" -> requestStart()
+                            "pause" -> session.pause()
+                            "resume" -> session.resume()
+                            "stop" -> session.stop()
+                            "download" -> NativeSpeech.download(applicationContext)
+                            "retry" -> session.retry()
+                            "delete" -> session.delete(arg.toLong())
+                            "retention" -> session.retention(arg.toInt())
+                            "replay" -> session.replay(arg.toLong())
+                            "stopPlayback" -> session.stopPlayback()
+                            "copy", "copyPlain" -> copy(arg.toLong(), name == "copyPlain")
+                        }
+                    }
+                } catch (_: Exception) {
+                    message = "Action failed. Check visit status, permissions and storage."
+                }
+            }
+        }
+    }
+}

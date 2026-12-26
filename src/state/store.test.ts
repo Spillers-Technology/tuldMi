@@ -180,6 +180,25 @@ describe("history stored late", () => {
 });
 
 describe("races with notifications", () => {
+  it("keeps one newer event when a timestamp correction overtakes a stale page", async () => {
+    const { store, events, control, announce } = await started(300);
+    const hold = deferred();
+    control.gate = hold.gate;
+    control.snapshot = true;
+    const older = store.loadOlder();
+    const original = events[150];
+    announce({ ...original, status: "queued" });
+    const corrected = { ...ev(301), id: original.id };
+    announce(corrected);
+    hold.open();
+    await older;
+    const loaded = store.timeline.get().events;
+    expect(loaded).toHaveLength(200);
+    expect(loaded.filter((e) => e.id === original.id)).toEqual([corrected]);
+    expect(loaded.at(-1)).toEqual(corrected);
+    store.stop();
+  });
+
   it("a jump never replaces a newer version with its older snapshot", async () => {
     const { store, events, control, announce } = await started(300);
     const target = events[50];
@@ -272,6 +291,65 @@ describe("first page failed", () => {
     while (store.timeline.get().hasMore) await store.loadOlder();
     expect(store.timeline.get().events.find((e) => e.id === old.id)?.status).toBe("empty");
     contiguous(store, fake.events);
+    store.stop();
+  });
+});
+
+describe("navigation queue", () => {
+  it("shares the initial page and publishes long jumps in contiguous batches", async () => {
+    const { backend, events } = fakeBackend(1850);
+    const store = new AppStore(backend);
+    const first = store.loadInitial();
+    expect(store.loadInitial()).toBe(first);
+    await first;
+    const snapshots: number[] = [];
+    store.timeline.subscribe(() => {
+      if (!store.timeline.get().loading) {
+        snapshots.push(store.timeline.get().events.length);
+        contiguous(store, events);
+      }
+    });
+    expect(await store.ensureLoaded(events[0].id)).toEqual(events[0]);
+    expect(snapshots).toEqual([900, 1800, 1850]);
+  });
+
+  it("a superseded jump finishes only the page already in flight", async () => {
+    const { store, events, control } = await started(1850);
+    const hold = deferred();
+    control.gate = hold.gate;
+    const old = store.ensureLoaded(events[0].id);
+    await Promise.resolve();
+    const newest = events.at(-1)!;
+    expect(await store.ensureLoaded(newest.id)).toEqual(newest);
+    hold.open();
+    expect(await old).toBeNull();
+    expect(store.timeline.get().events).toHaveLength(200);
+    contiguous(store, events);
+    store.stop();
+  });
+
+  it("ignores an already aborted request without superseding an active jump", async () => {
+    const { store, events, control } = await started(300);
+    const hold = deferred();
+    control.gate = hold.gate;
+    const pending = store.ensureLoaded(events[0].id);
+    await Promise.resolve();
+    const controller = new AbortController();
+    controller.abort();
+    expect(await store.ensureLoaded(events[1].id, controller.signal)).toBeNull();
+    hold.open();
+    expect(await pending).toEqual(events[0]);
+    contiguous(store, events);
+    store.stop();
+  });
+
+  it("cancels a route before the target lookup returns", async () => {
+    const { store, events } = await started(500);
+    const controller = new AbortController();
+    const pending = store.ensureLoaded(events[0].id, controller.signal);
+    controller.abort();
+    expect(await pending).toBeNull();
+    expect(store.timeline.get().events).toHaveLength(100);
     store.stop();
   });
 });

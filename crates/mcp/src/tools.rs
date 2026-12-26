@@ -579,7 +579,7 @@ fn get_audio(store: &Store, ceiling: &Ceiling, args: &Value) -> ToolResult {
     if size > MAX_AUDIO_BYTES {
         return Err(format!("The audio is larger than {} MiB, so it isn't sent.", MAX_AUDIO_BYTES / 1024 / 1024));
     }
-    let bytes = std::fs::read(path).map_err(|_| "The audio file could not be read.".to_string())?;
+    let bytes = store.playback_audio(event.id).map_err(|_| "The audio file could not be read.".to_string())?;
     Ok(Done {
         tool: "",
         result: json!({

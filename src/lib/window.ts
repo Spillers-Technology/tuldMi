@@ -10,7 +10,7 @@ export const windowControls = {
   available: () => isTauri(),
   minimize: async () => (await win()).minimize(),
   toggleMaximize: async () => (await win()).toggleMaximize(),
-  /** Close = hide-to-tray; the shell decides. */
+  /** The shell decides whether closing quits or hides to the tray. */
   close: async () => (await win()).close(),
   isMaximized: async () => (await win()).isMaximized(),
   onResized: async (fn: () => void) => (await win()).onResized(fn),

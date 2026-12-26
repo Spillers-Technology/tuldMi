@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/Confirm";
 import { useDebouncedValue } from "../../lib/hooks/useDebounce";
+import { requestAudio } from "../../lib/ipc/audio";
 import { errorMessage } from "../../lib/ipc/backend";
 import { navigate } from "../../lib/router";
 import { useBackend, useSettings } from "../../state/hooks";
@@ -37,9 +39,9 @@ function ClipPlayer({ id }: { id: string }) {
   useEffect(() => {
     let active = true;
     let objectUrl = "";
-    invoke<ArrayBuffer>("library_audio", { id }).then((bytes) => {
+    requestAudio("library_audio", id).then((blob) => {
       if (active) {
-        objectUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       }
     }).catch((e) => { if (active) setError(errorMessage(e)); });
@@ -62,6 +64,22 @@ function LibraryList({ query, filterPending, history }: {
   const [playing, setPlaying] = useState<string | null>(null);
   const confirm = useConfirm();
   const generation = useRef(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  const playingIndex = useMemo(() => playing ? clips.findIndex((clip) => clip.id === playing) : -1, [clips, playing]);
+  const virtual = useVirtualizer({
+    count: clips.length,
+    getScrollElement: () => viewport.current,
+    getItemKey: useCallback((index: number) => clips[index].id, [clips]),
+    estimateSize: () => 132,
+    overscan: 4,
+    // Recycling the playing row would revoke its object URL and interrupt playback.
+    rangeExtractor: useCallback((range: Range) => {
+      const indices = defaultRangeExtractor(range);
+      if (playingIndex >= 0 && playingIndex < indices[0]) indices.unshift(playingIndex);
+      if (playingIndex > indices[indices.length - 1]) indices.push(playingIndex);
+      return indices;
+    }, [playingIndex]),
+  });
   const { busy: copyingHistory, prepared, copyPrepared, copyHistory } = history;
 
   async function load(older: boolean) {
@@ -72,6 +90,7 @@ function LibraryList({ query, filterPending, history }: {
     try {
       const page = await listClips(query, last?.started, last?.id);
       if (generation.current !== current) return;
+      if (!older && viewport.current) viewport.current.scrollTop = 0;
       setClips((prev) => older ? [...prev, ...page.clips] : page.clips);
       setMore(page.more);
     } catch (e) {
@@ -90,11 +109,14 @@ function LibraryList({ query, filterPending, history }: {
 
   async function remove(clip: Clip) {
     if (!await confirm({ title: "Delete shared recording?", message: "This removes this clip and transcript from the shared timeline on every laptop.", confirmLabel: "Delete shared copy", danger: true })) return;
+    history.cancelCopy();
+    setBusy(true);
     try {
       await invoke("library_delete", { id: clip.id });
       if (playing === clip.id) setPlaying(null);
+      setClips((prev) => prev.filter((entry) => entry.id !== clip.id));
       await load(false);
-    } catch (e) { setError(errorMessage(e)); }
+    } catch (e) { setBusy(false); setError(errorMessage(e)); }
   }
 
   return <>
@@ -110,15 +132,18 @@ function LibraryList({ query, filterPending, history }: {
             `[${stamp(clip.started)}] ${clip.device} · ${clip.source === "mic" ? "Microphone" : "System audio"}: ${clip.transcript.trim()}`
           ).join("\n");
         }, what, request)} />
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void load(false)}>Refresh</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { history.cancelCopy(); void load(false); }}>Refresh</Button>
       </div>
     </div>
     {error && <p role="alert" className="mb-3 text-sm">{error}</p>}
     {!busy && !error && !clips.length && <p className="text-muted">{query ? "No matching transcripts." : "Recordings shared by your laptops will appear here."}</p>}
-    {clips.map((clip, index) => {
+    <div ref={viewport} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
+    <div className="relative" data-virtual-size style={{ height: virtual.getTotalSize() }}>
+    {virtual.getVirtualItems().map(({ index, key, start }) => {
+      const clip = clips[index];
       const date = new Date(clip.started);
       const newDay = !index || new Date(clips[index - 1].started).toDateString() !== date.toDateString();
-      return <div key={clip.id}>
+      return <div key={key} ref={virtual.measureElement} data-index={index} className="absolute inset-x-0 top-0 flow-root" style={{ transform: `translateY(${start}px)` }}>
         {newDay && <h2 className="mt-5 mb-2 font-display text-xl">{date.toLocaleDateString(undefined, { dateStyle: "long" })}</h2>}
         <article className="border-t border-line-soft py-3">
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -127,12 +152,14 @@ function LibraryList({ query, filterPending, history }: {
           </div>
           <p className="my-2 whitespace-pre-wrap">{clip.transcript || "No speech transcribed."}</p>
           <Button variant="secondary" size="sm" onClick={() => setPlaying(playing === clip.id ? null : clip.id)}>{playing === clip.id ? "Close player" : "Play"}</Button>
-          <Button variant="ghost" size="sm" onClick={() => void remove(clip)}>Delete shared copy</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void remove(clip)}>Delete shared copy</Button>
           {playing === clip.id && <ClipPlayer id={clip.id} />}
         </article>
       </div>;
     })}
-    {more && <Button variant="secondary" disabled={busy} onClick={() => void load(true)}>Older recordings</Button>}
+    </div>
+    {more && <Button variant="secondary" disabled={busy || filterPending} onClick={() => void load(true)}>Older recordings</Button>}
+    </div>
   </>;
 }
 
@@ -156,7 +183,7 @@ export function SharedTimeline() {
   const { settings } = useSettings();
   const config = settings?.remoteTranscription;
   return <section className="min-h-0 flex-1 overflow-y-auto px-6 py-6 text-text">
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto flex h-full max-w-3xl flex-col">
       <h1 className="mb-5 font-display text-3xl">Shared timeline</h1>
       {backend.kind === "tauri" && config && config.authentication !== "apiKey" ? (
         <SharedLibrary key={JSON.stringify([config.endpoint, config.issuer, config.clientId])} />

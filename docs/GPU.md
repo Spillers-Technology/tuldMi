@@ -1,9 +1,9 @@
 # Local transcription acceleration
 
 The desktop application's default `gpu` Cargo feature enables whisper.cpp's native
-Metal backend on macOS and Vulkan backend on Windows. Apple Silicon's integrated
+Metal backend on macOS and Vulkan backend on Windows and Linux. Apple Silicon's integrated
 GPU is used through Metal; supported Intel integrated GPUs use their Vulkan driver
-on Windows. Target-specific dependencies keep each platform's native SDK separate.
+on both Windows and Linux. Target-specific dependencies keep each platform's native SDK separate.
 The engine crate alone retains its portable CPU default; opt in with `whisper-gpu`.
 Legacy `vulkan` / `whisper-vulkan` feature names remain aliases for existing commands.
 
@@ -38,6 +38,37 @@ are uploaded separately from the disk image. Local Windows checks verify Cargo
 feature routing for both targets, but do not establish Mac performance. The owner reports successful operation on their ARM64 Mac and authorizes release
 on that basis. This is user-reported hardware testing; no specific backend label,
 timing, permission-denial coverage or independently measured Mac speedup is inferred.
+
+## Linux build and validation
+
+The [Debian x86-64 preview](INSTALL.md#linux) builds with Vulkan by default. The package
+depends on the Vulkan loader. GPU offload needs a compatible driver for your GPU.
+Speech detection, speaker separation and the MCP helper stay on CPU. A build with
+`bash scripts/linux-deb.sh --cpu-only` skips shader compilation and the Vulkan dependency.
+
+Debian 12's Vulkan-Hpp lacks the layer settings types used by whisper.cpp.
+`scripts/linux-vulkan-headers.sh` checks for them and, if needed, downloads the
+[Debian development package](https://packages.debian.org/trixie/amd64/libvulkan-dev/download)
+pinned by SHA-256. It extracts only the headers into `scratch/vulkan`. The system's
+loader, shader compiler and driver stay in place. For a raw Cargo build, set
+`CPLUS_INCLUDE_PATH` to the path printed by that script, `LIBCLANG_PATH` to
+`llvm-config --libdir` output and `RUSTUP_TOOLCHAIN=stable` before building.
+
+To verify a GPU host, use the same base.en model offered during setup. The check verifies
+the model digest and runs the repository's speech fixture three times per mode. It requires
+Vulkan initialization, forced CPU execution and CPU fallback with no visible driver.
+
+```sh
+TULDMI_TEST_MODEL=/path/to/ggml-base.en.bin bash scripts/verify-linux-gpu.sh
+```
+
+On Debian 12 with Intel UHD Graphics 630 and Mesa 22.3.6, the 6.57-second fixture
+took 7.80 seconds on the first Vulkan pass, then 3.96 and 3.85 seconds. Forced CPU
+took 7.82, 7.54 and 7.61 seconds. These were development builds in a two-CPU container
+on a shared host. Only the Intel driver was visible during the GPU check. The same
+binary passed with just a software Vulkan device and with no driver, reporting CPU
+in both cases. This checks recognition, token bytes and timing on one short clip.
+Sustained recording on a physical desktop still needs verification.
 
 ## Windows build
 

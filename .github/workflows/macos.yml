@@ -34,7 +34,9 @@ jobs:
     if: >-
       github.event_name != 'release' ||
       !(github.event.release.prerelease &&
-        (startsWith(github.event.release.tag_name, 'intel-preview-') ||
+        (startsWith(github.event.release.tag_name, 'android-preview-') ||
+         startsWith(github.event.release.tag_name, 'linux-preview-') ||
+         startsWith(github.event.release.tag_name, 'intel-preview-') ||
          startsWith(github.event.release.tag_name, 'shared-library-preview-')))
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-15' }}
     timeout-minutes: 75

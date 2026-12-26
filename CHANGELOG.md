@@ -2,7 +2,21 @@
 
 All notable changes to tuldMi are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## 0.8.0 release candidate
+
+- Prevent retries from restoring shared clips removed after the worker upgrade. See the
+  [server guide](docs/SERVER.md) for retained identifiers and upgrade scope.
+
+- Build a Linux preview package on Debian 12 x64 with microphone and output capture,
+  Vulkan transcription, CPU fallback and Secret Service key storage. Closing the window stops recording.
+- Encrypt desktop history and retained recordings with separate keys protected by macOS
+  Keychain or Windows DPAPI. Existing libraries migrate on first launch. Read the
+  [upgrade guidance](docs/PRIVACY.md#upgrading-and-keeping-access) before installing.
+- Create the Android vault in the schema transaction and refuse to replace a missing vault.
+- Render a moving window of local and shared timeline rows. Long jumps batch page updates,
+  and new navigation cancels stale work. Interrupted jumps can be retried at the same URL.
+- Preserve local and shared audio bytes on both desktop playback transports. Recover
+  an interrupted first launch when a legacy database has no tables or recordings.
 
 ## 0.7.0 shared-library preview — 2026-12-15
 

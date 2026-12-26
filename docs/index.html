@@ -51,7 +51,7 @@
             </a>
             <a class="button ghost" href="android.html">
               <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg>
-              Android APK preview
+              Android alpha
             </a>
             <a class="button ghost" href="#privacy">What stays private <span aria-hidden="true">&rarr;</span></a>
           </div>
@@ -60,7 +60,7 @@
             <span class="consent-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 8v4.5M12 15.5v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             </span>
-            <p><strong>Recording conversations is regulated.</strong> Many places require everyone&rsquo;s consent, and many workplaces have policies about recording calls. tuldMi makes recording obvious, with a tray or menu bar icon that always shows its state, instant pause and no hidden mode, but following the rules where you are is up to you. When in doubt, tell people, or pause.</p>
+            <p><strong>Recording conversations is regulated.</strong> Many places require everyone&rsquo;s consent, and many workplaces have policies about recording calls. tuldMi makes recording obvious, with visible status and a pause control, but following the rules where you are is up to you. When in doubt, tell people, or pause.</p>
           </div>
         </div>
 
@@ -141,7 +141,7 @@
           </article>
           <article>
             <span class="step-number">03</span><h3>Transcribe locally</h3>
-            <p>whisper.cpp uses Metal on Apple Silicon Macs or Vulkan on supported Windows GPUs, with CPU fallback. Local processing stays default. You can explicitly enable OpenAI uploads on Windows or your Authentik server to process queued and future speech.</p>
+            <p>Local transcription uses Metal on Apple Silicon Macs and Vulkan on compatible Windows and Linux GPUs. If no compatible GPU is available, tuldMi uses the CPU. You can explicitly enable OpenAI uploads on Windows or your Authentik server to process queued and future speech.</p>
           </article>
           <article>
             <span class="step-number">04</span><h3>Find it again</h3>
@@ -210,7 +210,7 @@
           </article>
           <article>
             <h3>Always visible, instantly stoppable</h3>
-            <p>The tray or menu bar icon shows recording, paused, or device trouble. Pause from the icon, the window, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>`</kbd> (<kbd>&#8997;</kbd><kbd>&#8984;</kbd><kbd>`</kbd> on a Mac). Closing the window keeps listening, and the first time, tuldMi tells you so.</p>
+            <p>On Windows and macOS, the tray or menu bar icon shows recording, paused, or device trouble. Pause from the icon, the window, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>`</kbd> (<kbd>&#8997;</kbd><kbd>&#8984;</kbd><kbd>`</kbd> on a Mac). Closing keeps recording on Windows and macOS. In the Linux preview, minimize to keep recording or close to quit.</p>
           </article>
           <article>
             <h3>Yours to export or erase</h3>
@@ -226,13 +226,11 @@
               <tr><th scope="row">Transcription models</th><td><code>%APPDATA%\com.spillerstech.tuldmi\models\</code></td></tr>
               <tr><th scope="row">Logs (no transcript text)</th><td><code>%APPDATA%\com.spillerstech.tuldmi\logs\</code></td></tr>
               <tr><th scope="row">On a Mac, the same layout under</th><td><code>~/Library/Application Support/com.spillerstech.tuldmi/</code></td></tr>
+              <tr><th scope="row">Default Linux data folder</th><td><code>~/.local/share/com.spillerstech.tuldmi/</code></td></tr>
             </tbody>
           </table>
         </div>
-        <div class="honest">
-          <span class="honest-icon" aria-hidden="true">!</span>
-          <p><strong>Not yet: encryption at rest.</strong> The local database and audio are protected by your Windows or macOS account and disk encryption (such as BitLocker or FileVault) only, so anyone who can sign in as you can read them. Database and audio encryption with OS-keychain keys is planned, and tuldMi won&rsquo;t show an &ldquo;encrypted&rdquo; switch until it really protects your data.</p>
-        </div>
+        <p><strong>Local encryption in the next desktop release.</strong> Your Mac keeps the keys in Keychain. Windows protects them with your sign-in through DPAPI. The Linux preview uses your desktop keyring. The app encrypts the database and each saved recording. The Android alpha already protects visits with Android Keystore. <a href="PRIVACY.html#local-encryption">How to upgrade and keep access</a></p>
         <div class="honest">
           <span class="honest-icon" aria-hidden="true">!</span>
           <p><strong>If you connect an AI assistant.</strong> Assistant access (MCP) is off by default. Turn it on and an assistant you connect can read your transcripts, and <em>it sends what it reads to its AI provider</em>. Assistant access is separate from optional transcription uploads; enabling uploads also sends audio to the chosen transcription service. The other side of your calls and audio are separate opt-ins, and turning access off takes effect on the assistant&rsquo;s next request. <a href="mcp.html">Details</a></p>
@@ -250,7 +248,7 @@
         <article><h3>Who said what</h3><p>Your mic and your computer&rsquo;s audio stay separate tracks, never mixed. Optionally, the other side is told apart as Speaker&nbsp;1, Speaker&nbsp;2&hellip;, renamable; voice fingerprints are never saved.</p></article>
         <article><h3>Local transcription</h3><p>Five Whisper models from 74&nbsp;MB to 547&nbsp;MB, English or about 99 languages. Download one; switch any time. Music is set aside, not transcribed as lyrics.</p></article>
         <article><h3>Never loses a word</h3><p>Recording keeps going while transcription catches up. Interrupted work resumes after a restart, and failed clips can be retried.</p></article>
-        <article><h3>Instant search</h3><p>A full-text index with highlights, source and date filters, and jump-to-moment, from the palette or a full search view. Shift+click a range, or a whole conversation, to copy it.</p></article>
+        <article><h3>Search and jump</h3><p>Filter by speaker source or date and jump straight to the words you remember. The next desktop release renders a small window of rows as you scroll. Shift+click to select across the timeline, or copy a whole conversation.</p></article>
         <article><h3>Playback</h3><p>A docked player with a scrubbable waveform and speed control for any audio you chose to keep.</p></article>
         <article><h3>Tray-first</h3><p>In the Windows tray or the Mac menu bar: runtime-drawn state icons, pause and resume, per-source status and backlog, launch at login if you want it.</p></article>
         <article><h3>Follows your devices</h3><p>Choose devices or follow the system default; tuldMi recovers automatically when a device disappears. On a Mac, system audio comes from every app, whichever speakers or headphones you use.</p></article>
@@ -265,12 +263,9 @@
           <h2 id="limits-title">What it doesn&rsquo;t<br><em>do yet.</em></h2>
         </div>
         <ul>
-          <li><strong>The Mac version is a preview.</strong> The standard Mac installer is for Apple Silicon and macOS 15.4 or later. The Mac builds are not notarized yet: macOS asks before the first open, and asks for both permissions again after each update. Linux is designed for but not built yet.</li>
+          <li><strong>The Mac version is a preview.</strong> The standard Mac installer is for Apple Silicon and macOS 15.4 or later. The Mac builds are not notarized yet: macOS asks before the first open, and asks for both permissions again after each update.</li>
           <li><strong>Speaker separation is new and off by default.</strong> It works per conversation, so the same person is a new &ldquo;Speaker&rdquo; on tomorrow&rsquo;s call, and speech it can&rsquo;t be sure of stays &ldquo;Remote&rdquo;. Your own microphone is always &ldquo;Me&rdquo;.</li>
-          <li><strong>No encryption at rest</strong> (see above).</li>
           <li><strong>Local GPU transcription with CPU fallback; optional uploads require explicit opt-in.</strong> Large models are slow on modest processors; the default model is a good balance.</li>
-          <li><strong>Very long histories get heavy.</strong> Many thousands of events will slow the timeline down until it is virtualized.</li>
-          <li><strong>Unplugging a device and switching the default device</strong> are handled and tested with a simulated device, but not yet on real hardware.</li>
         </ul>
       </div>
     </section>
@@ -280,7 +275,7 @@
         <div><p class="eyebrow">Download</p><h2 id="download-title">Installed in<br><em>a minute.</em></h2></div>
         <p>Windows uses a signed per-user installer. macOS uses a disk image for your Mac&rsquo;s processor.</p>
       </div>
-      <p>Looking for the v0.7.0 shared library preview? The <a href="https://github.com/Spillers-Technology/tuldMi/blob/main/docs/SERVER.md">homelab setup guide</a> covers the preview client. The Windows and Apple Silicon buttons open the latest standard release. Intel Mac users on macOS 15.4 or later can get the <a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.7.0-20261205">separate Intel preview</a> with its own checksum.</p>
+      <p>Testing the v0.8.0 release candidate? The <a href="https://github.com/Spillers-Technology/tuldMi/blob/main/docs/SERVER.md">homelab setup guide</a> covers the preview client. The Windows and Apple Silicon buttons open the latest standard release. Intel Mac users on macOS 15.4 or later can get the <a href="https://github.com/Spillers-Technology/tuldMi/releases">separate Intel preview</a> with its own checksum.</p>
       <div class="install">
         <ol class="install-steps">
           <li><h3>Download</h3><p>the x64 Vulkan installer for Windows or the disk image for your Mac, along with its <code>.sha256</code> file.</p></li>
@@ -297,16 +292,16 @@ Get-FileHash $installer</pre>
 shasum -a 256 -c tuldMi_*.dmg.sha256</pre>
           <a class="button primary wide" href="https://github.com/Spillers-Technology/tuldMi/releases/latest">Get tuldMi for Windows <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="https://github.com/Spillers-Technology/tuldMi/releases/latest">Get tuldMi for Apple Silicon <span aria-hidden="true">&darr;</span></a>
-          <a class="button ghost wide" href="android.html">Android APK preview <span aria-hidden="true">&rarr;</span></a>
+          <a class="button ghost wide" href="android.html">Get tuldMi for Android <span aria-hidden="true">&rarr;</span></a>
           <table class="platforms">
             <caption class="sr-only">Platform support</caption>
             <tbody>
               <tr><th scope="row">Windows 11 x64</th><td class="yes">Supported</td></tr>
               <tr><th scope="row">Windows 10 x64</th><td>Unverified</td></tr>
               <tr><th scope="row">macOS 15.4+, Apple Silicon</th><td class="yes">Preview</td></tr>
-              <tr><th scope="row">macOS 15.4+, Intel</th><td class="yes"><a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.7.0-20261205">Preview</a></td></tr>
-              <tr><th scope="row">Android 10+, ARM64</th><td><a href="android.html">Synthetic data only</a></td></tr>
-              <tr><th scope="row">Linux</th><td>Not yet</td></tr>
+              <tr><th scope="row">macOS 15.4+, Intel</th><td class="yes"><a href="https://github.com/Spillers-Technology/tuldMi/releases">Preview</a></td></tr>
+              <tr><th scope="row">Android 10+, ARM64</th><td><a href="android.html">Alpha</a></td></tr>
+              <tr><th scope="row">Linux, Debian 12 x64</th><td><a href="INSTALL.html#linux">Source preview</a></td></tr>
             </tbody>
           </table>
           <p class="fineprint"><a href="INSTALL.html">Full install guide <span aria-hidden="true">&rarr;</span></a></p>

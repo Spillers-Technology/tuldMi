@@ -101,6 +101,12 @@ fn records_speech_from_mic_into_store_and_audio_file() {
     let audio = ev.audio.clone().expect("audio retained");
     assert!(PathBuf::from(&audio.path).exists());
     assert!(PathBuf::from(&audio.path).starts_with(dir.path().join("audio")));
+    let disk = std::fs::read(&audio.path).unwrap();
+    assert_eq!(disk.len() as i64, audio.bytes);
+    assert!(!disk.starts_with(b"OggS"));
+    let clear = engine.playback_audio(ev.id).unwrap();
+    assert!(clear.starts_with(b"OggS"));
+    assert!(tuldmi_engine::encode::decode_ogg_opus(std::io::Cursor::new(&clear)).is_ok());
     // The fixture is ~6.5 s of speech; allow VAD trimming/merging slop but reject nonsense.
     assert!((3_000..=12_000).contains(&audio.duration_ms), "duration {}", audio.duration_ms);
     assert!(ev.ended_at > ev.started_at);
@@ -122,6 +128,9 @@ fn records_speech_from_mic_into_store_and_audio_file() {
     let engine2 = Engine::start_with_provider(config(dir.path()), sink2, Arc::new(FakeProvider::new())).unwrap();
     let again = engine2.list_events(None, 10).unwrap();
     assert!(again.iter().any(|e| e.id == ev.id && e.status == EventStatus::Queued));
+    assert_eq!(engine2.playback_audio(ev.id).unwrap(), clear);
+    engine2.delete_event_audio(ev.id).unwrap();
+    assert!(engine2.playback_audio(ev.id).is_err());
     engine2.shutdown();
 }
 

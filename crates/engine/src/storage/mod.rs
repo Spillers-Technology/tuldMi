@@ -12,15 +12,17 @@
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::types::*;
 use crate::{Error, Result};
 
+mod device;
 mod paths;
 mod read;
 mod search;
+mod vault;
 
 #[cfg(test)]
 mod tests;
@@ -118,6 +120,7 @@ pub struct InstalledModel {
 pub struct Store {
     data_dir: PathBuf,
     connection: Mutex<Connection>,
+    audio: vault::AudioKey,
 }
 
 /// Which events `Store::events_matching` returns.
@@ -155,13 +158,16 @@ impl Store {
     pub fn open(data_dir: &Path) -> Result<Store> {
         std::fs::create_dir_all(data_dir)?;
         let data_dir = std::path::absolute(data_dir)?;
-        let mut connection = Connection::open(data_dir.join("tuldmi.db"))?;
+        // Serialize first-run provisioning and legacy replacement across processes.
+        let lock = std::fs::File::options().read(true).write(true).create(true)
+            .truncate(false).open(data_dir.join("tuldmi.lock"))?;
+        lock.lock()?;
+        let (mut connection, audio) = vault::unlock(&data_dir, false)?;
         connection.busy_timeout(std::time::Duration::from_millis(5_000))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "secure_delete", "ON")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.pragma_update(None, "temp_store", "MEMORY")?;
 
         const MIGRATIONS: &[&str] = &[
             include_str!("migrations/0001_initial.sql"),
@@ -193,9 +199,11 @@ impl Store {
         }
         tx.commit()?;
         search::init_tokenizer(&connection)?;
+        vault::finish(&data_dir)?;
         Ok(Store {
             data_dir,
             connection: Mutex::new(connection),
+            audio,
         })
     }
 
@@ -210,12 +218,8 @@ impl Store {
                 "no tuldMi history on this computer yet".into(),
             ));
         }
-        let connection = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let (connection, audio) = vault::unlock(&data_dir, true)?;
         connection.busy_timeout(std::time::Duration::from_millis(5_000))?;
-        connection.pragma_update(None, "temp_store", "MEMORY")?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > LATEST_SCHEMA {
             return Err(Error::Other(
@@ -232,11 +236,30 @@ impl Store {
         Ok(Store {
             data_dir,
             connection: Mutex::new(connection),
+            audio,
         })
     }
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Sealed on disk before any audio bytes are written, including temporary files.
+    pub fn write_audio(&self, path: &Path, ogg: Vec<u8>) -> Result<u64> {
+        if self.connection.lock().is_readonly("main")? {
+            return Err(Error::Other("History is read-only".into()));
+        }
+        self.audio.write(&self.data_dir, path, ogg)
+    }
+
+    pub fn playback_audio(&self, id: Uuid) -> Result<Vec<u8>> {
+        let path = read::live_path(&self.connection.lock(), &self.data_dir, id)?
+            .ok_or_else(|| Error::Other("Audio is unavailable".into()))?;
+        self.audio.read(&self.data_dir, &path)
+    }
+
+    pub(crate) fn decode_audio(&self, path: &Path) -> Result<Vec<f32>> {
+        crate::encode::decode_ogg_opus(std::io::Cursor::new(self.audio.read(&self.data_dir, path)?))
     }
 
     pub fn schema_version(&self) -> Result<u32> {
@@ -287,6 +310,10 @@ impl Store {
     /// Insert an event (status `queued`, default speaker for its source), its audio asset if
     /// any, and a queued transcription job - atomically.
     pub fn insert_event(&self, new: &NewEvent) -> Result<SpeechEvent> {
+        self.insert_event_with_id(Uuid::now_v7(), new)
+    }
+
+    pub(crate) fn insert_event_with_id(&self, id: Uuid, new: &NewEvent) -> Result<SpeechEvent> {
         let audio = new
             .audio
             .as_ref()
@@ -294,7 +321,6 @@ impl Store {
             .transpose()?;
         let mut connection = self.connection.lock();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = Uuid::now_v7();
         let speaker = read::default_speaker(&tx, new.source)?;
         let created_at = now_ms();
         let asset_id = if let (Some(asset), Some(path)) = (&new.audio, audio) {
@@ -998,6 +1024,14 @@ impl Store {
         Ok(Some((resume, events)))
     }
 
+    /// Aggregate audit for the speaker integration test without exposing the keyed connection.
+    pub fn speaker_storage_counts(&self) -> Result<(i64, i64)> {
+        Ok(self.connection.lock().query_row(
+            "SELECT (SELECT COUNT(*) FROM speakers WHERE embedding IS NOT NULL),
+                    (SELECT COUNT(*) FROM audio_events WHERE speakers_state IS NOT 'done')",
+            [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     /// How many system events the backfill could still separate (for Settings).
     pub fn backfill_candidates(&self) -> Result<u32> {
         Ok(self.connection.lock().query_row(
@@ -1449,4 +1483,23 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(models.into_iter().flatten().collect())
     }
+}
+
+/// Before encrypted audio, a crash could leave the final filename in place
+/// while SQLite still pointed at the temporary UUID. Only run on legacy export.
+fn repair_legacy_names(db: &Connection, root: &Path) -> Result<()> {
+    let mut query = db.prepare(
+        "SELECT e.id, a.id, a.rel_path FROM audio_assets a JOIN audio_events e ON e.asset_id=a.id
+         WHERE a.rel_path IS NOT NULL AND a.rel_path NOT LIKE '%' || e.id || '.ogg'")?;
+    let candidates = query.query_map([], |r| Ok((read::uuid(r, 0)?, read::uuid(r, 1)?, r.get::<_, String>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (event, asset, relative) in candidates {
+        let Some(old) = paths::stored(root, &relative) else { continue };
+        let final_path = old.with_file_name(format!("{event}.ogg"));
+        if !old.try_exists()? && final_path.is_file() {
+            db.execute("UPDATE audio_assets SET rel_path=?1 WHERE id=?2",
+                params![paths::relative(root, &final_path)?, asset.to_string()])?;
+        }
+    }
+    Ok(())
 }

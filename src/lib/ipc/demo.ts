@@ -395,8 +395,8 @@ export class DemoBackend implements Backend {
     window.close();
   }
 
-  audioUrl(_path: string): string | null {
-    return null;
+  async playbackAudio(_id: string): Promise<Blob> {
+    throw "Demo events have no recordings.";
   }
 
   on<E extends BackendEventName>(event: E, handler: (payload: BackendEvents[E]) => void): Unsubscribe {
