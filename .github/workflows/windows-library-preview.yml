@@ -36,7 +36,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: C:/tm-build
           CMAKE_GENERATOR: Ninja
-        run: cargo test --locked -p tuldmi-engine --no-default-features --lib storage::
+        run: "cargo test --locked -p tuldmi-engine --no-default-features --lib storage::"
       - name: Build desktop helpers
         timeout-minutes: 45
         env:

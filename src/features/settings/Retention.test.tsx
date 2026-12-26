@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "../../components/ui/Confirm";
 import { ToastProvider } from "../../components/ui/Toast";
+import { windowControls } from "../../lib/window";
 import { TauriBackend } from "../../lib/ipc/tauri";
 import { DEFAULT_SETTINGS, type Settings } from "../../lib/ipc/types";
 import { StoreProvider } from "../../state/hooks";
@@ -10,12 +11,14 @@ import { AppStore } from "../../state/store";
 import { Onboarding } from "../onboarding/Onboarding";
 import { RetentionSection } from "./sections";
 
-// The onboarding shell normally uses the native Tauri window.
-vi.mock("../../components/shell/Titlebar", () => ({ Titlebar: () => null }));
-
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function renderRetention(shared: boolean, setup = false) {
+  // Other tests use Tauri IPC mocks in the same JS environment.
+  vi.spyOn(windowControls, "available").mockReturnValue(false);
   const updateSettings = vi.fn(async (settings: Settings) => settings);
   const backend = Object.assign(new TauriBackend(), {
     updateSettings,

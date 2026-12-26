@@ -405,12 +405,18 @@ fn validate_legacy_clip(data: &[u8], partial: bool) -> Result<()> {
         || !head.data.starts_with(b"OpusHead\x01\x01")
         || head.data[18] != 0
         || !head.first_in_stream()
+        || !head.last_in_page()
+        || head.absgp_page() != 0
     {
         return Err(invalid());
     }
     let serial = head.stream_serial();
     let tags = read_packet()?.ok_or_else(invalid)?;
-    if tags.stream_serial() != serial || !tags.data.starts_with(b"OpusTags") {
+    if tags.stream_serial() != serial
+        || tags.data.len() < 16
+        || !tags.data.starts_with(b"OpusTags")
+        || tags.last_in_stream()
+    {
         return Err(invalid());
     }
     loop {
