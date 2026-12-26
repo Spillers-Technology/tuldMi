@@ -17,7 +17,9 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Vulkan SDK
-        run: choco install vulkan-sdk -y --no-progress
+        # Match run 49477411082. SDK 1.4.370 left ggml set_rows_*_rte
+        # symbols unresolved with whisper-rs-sys 0.15.0.
+        run: choco install vulkan-sdk --version=1.4.363.1 -y --no-progress
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -47,7 +49,7 @@ jobs:
         timeout-minutes: 90
         shell: pwsh
         run: |
-          $sdk = Get-ChildItem C:/VulkanSDK -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $sdk = Get-Item C:/VulkanSDK/1.4.363.1 -ErrorAction Stop
           $env:VULKAN_SDK = $sdk.FullName
           ./scripts/release.ps1 -TargetDir C:/tm-build
       - name: Verify unsigned x64 preview installation
