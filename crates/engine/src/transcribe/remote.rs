@@ -126,6 +126,7 @@ struct Credentials {
 }
 #[derive(Default)]
 pub struct RemoteAuth {
+    queue: std::sync::Weak<crate::storage::Store>,
     config: Option<(String, String, String)>,
     selected: Option<RemoteTranscription>,
     token_endpoint: String,
@@ -134,6 +135,10 @@ pub struct RemoteAuth {
     revision: u64,
 }
 impl RemoteAuth {
+    pub(crate) fn for_queue(store: &Arc<crate::storage::Store>) -> Self {
+        Self { queue: Arc::downgrade(store), ..Self::default() }
+    }
+
     /// Atomically switch the configured remote destination. Retire both completed
     /// credentials and an in-flight device grant before acknowledging the change.
     pub fn select_config(&mut self, config: Option<&RemoteTranscription>) {
@@ -157,9 +162,22 @@ impl RemoteAuth {
     pub fn revision(&self) -> u64 {
         self.revision
     }
-    fn authorize_dispatch(&self, config: &RemoteTranscription, revision: u64) -> Result<()> {
+    pub(crate) fn authorize_dispatch(
+        &self,
+        config: &RemoteTranscription,
+        revision: u64,
+        job: Option<&crate::storage::Job>,
+    ) -> Result<()> {
         if self.selected.as_ref() != Some(config) || self.revision != revision {
             return Err(error("server transcription settings changed; audio remains queued"));
+        }
+        // Check after refresh and WAV preparation. A deleted clip may still
+        // exist in memory but must never begin a new off-device request.
+        if let Some(job) = job {
+            let store = self.queue.upgrade().ok_or_else(|| error("queue unavailable"))?;
+            if !store.upload_allowed(job)? {
+                return Err(error("recording is no longer queued for upload"));
+            }
         }
         Ok(())
     }
@@ -423,7 +441,7 @@ impl RemoteProvider {
             // invalidates the selected config/revision under the same auth mutex.
             // After authorization, the request is in flight; don't hold the lock
             // while waiting for the server response.
-            self.auth.lock().authorize_dispatch(&self.config, revision)?;
+            self.auth.lock().authorize_dispatch(&self.config, revision, job)?;
         }
         let response = request
             .send()

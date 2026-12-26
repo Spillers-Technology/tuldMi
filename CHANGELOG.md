@@ -7,6 +7,10 @@ All notable changes to tuldMi are documented here. Format: [Keep a Changelog](ht
 - Prevent retries from restoring shared clips removed after the worker upgrade. See the
   [server guide](docs/SERVER.md) for retained identifiers and upgrade scope.
 
+- Recheck upload settings and the live queue after token refresh. Changing the server
+  requires a new sign-in. Selecting delete after transcription now requires explicit confirmation.
+- Stop a damaged migration before replacing the library. Preserve the original files and
+  pending key for recovery.
 - Build a Linux preview package on Debian 12 x64 with microphone and output capture,
   Vulkan transcription, CPU fallback and Secret Service key storage. Closing the window stops recording.
 - Encrypt desktop history and retained recordings with separate keys protected by macOS

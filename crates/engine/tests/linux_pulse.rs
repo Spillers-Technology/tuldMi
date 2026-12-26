@@ -156,3 +156,50 @@ fn check_capture(physical: bool) {
     system.stop();
     assert!(started.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+#[ignore = "changes the default output on a disposable PulseAudio server"]
+fn follows_virtual_default_and_detects_unplugged_pin() {
+    assert_eq!(std::env::var("TULDMI_PULSE_DISPOSABLE").as_deref(), Ok("yes"));
+    let original = std::env::var("TULDMI_PULSE_TEST_SINK").unwrap();
+    let provider = CpalProvider::new();
+    let pactl = |args: &[&str]| {
+        let output = Command::new("pactl").args(args).output().unwrap();
+        assert!(output.status.success(), "pactl {args:?} failed");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(pactl(&["get-default-sink"]), original);
+    let module = pactl(&["load-module", "module-null-sink", "sink_name=simTransient"]);
+    let wait_default = |name: &str| {
+        let expected = format!("pulse:sink:{name}");
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while provider.default_device_id(Source::System).as_deref() != Some(&expected) {
+            assert!(Instant::now() < deadline, "default never changed to {name}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    pactl(&["set-default-sink", "simTransient"]);
+    wait_default("simTransient");
+    let pin = "pulse:sink:simTransient";
+    let (tx, rx) = bounded(512);
+    let mut pinned = provider.open(Source::System, Some(pin), tx.clone()).unwrap();
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(6)),
+        Ok(CaptureMsg::Opened { device_id, .. }) if device_id == pin));
+    pactl(&["set-default-sink", &original]);
+    wait_default(&original);
+    pactl(&["unload-module", &module]);
+    let deadline = Instant::now() + Duration::from_secs(7);
+    loop {
+        match rx.recv_deadline(deadline).expect("unplug must end pinned capture") {
+            CaptureMsg::Failed { source: Source::System, .. } => break,
+            CaptureMsg::Audio { .. } => {}
+            _ => panic!("unexpected rerouting"),
+        }
+    }
+    pinned.stop();
+    let mut missing = provider.open(Source::System, Some(pin), tx).unwrap();
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(6)),
+        Ok(CaptureMsg::Failed { source: Source::System, .. })));
+    missing.stop();
+}

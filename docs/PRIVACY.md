@@ -57,7 +57,9 @@ recordings and future speech** to the configured server. Authentik uses device s
 browser; tokens stay in memory, never SQLite, settings or logs. Sign in again after restarting.
 The library, capture, playback and durable queue remain on this device. Failed uploads remain
 queued and retain audio. **Use local processing** stops future uploads; an upload already in
-flight can finish. Already-uploaded audio is subject to the server operator's policies. The
+flight can finish. Deleting local audio or history before the final upload authorization
+also stops dispatch for those clips. A request already authorized can finish, so check
+Shared timeline separately when removing a recording. Already-uploaded audio is subject to the server operator's policies. The
 included worker cleans up temporary uploads after each request. Only the shared library
 endpoint archives recordings and transcripts. After deletion or expiry it keeps the account
 identifier and clip UUID to prevent retries from restoring that clip. Device encryption does

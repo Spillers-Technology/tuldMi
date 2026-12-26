@@ -60,7 +60,7 @@ impl Shared {
                 error: None,
             })
             .to_vec();
-        let mut remote_auth = crate::transcribe::remote::RemoteAuth::default();
+        let mut remote_auth = crate::transcribe::remote::RemoteAuth::for_queue(&store);
         remote_auth.select_config(settings.remote_transcription.as_ref());
         Ok(Self {
             store,
@@ -1161,6 +1161,16 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
             let _gate = shared.persist_gate.lock();
             if shared.cancel_asr.load(Ordering::Acquire) {
                 break;
+            }
+            if remote_request && result.is_err()
+                && matches!(shared.store.upload_allowed(&job), Ok(false))
+            {
+                // Deletion is not a server outage. Skip the remote backoff
+                // and leave no running job if only the audio was removed.
+                let _ = shared.store.fail_job(job.event_id, "audio is unavailable", false);
+                let _ = shared.upsert(job.event_id);
+                set_transcriber(&shared, TranscriberState::Idle, Some(&model_id));
+                continue;
             }
             let mut relabelled = Vec::new();
             if stale_settings

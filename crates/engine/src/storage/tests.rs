@@ -1212,3 +1212,37 @@ mod native_acceptance {
         Ok(())
     }
 }
+
+#[test]
+fn deletion_during_token_refresh_cancels_final_upload_authorization() -> Result<()> {
+    use crate::transcribe::remote::RemoteAuth;
+    use crate::types::{RemoteAuthentication, RemoteTranscription};
+    use std::sync::Arc;
+
+    let config = RemoteTranscription {
+        endpoint: "https://fixture.invalid/v1/audio/transcriptions".into(),
+        issuer: "https://auth.invalid/".into(),
+        client_id: "test".into(),
+        model: "base.en".into(),
+        library_device: Some("Laptop".into()),
+        authentication: RemoteAuthentication::Authentik,
+    };
+    for case in ["clip", "audio", "all"] {
+        let (directory, store) = setup()?;
+        let store = Arc::new(store);
+        let session = store.start_session(0)?;
+        let event = insert(&store, &session, 1, Some(audio(directory.path().join("audio/x.ogg"))))?;
+        let job = store.next_job()?.unwrap();
+        let mut auth = RemoteAuth::for_queue(&store);
+        auth.select_config(Some(&config));
+        let revision = auth.revision();
+        auth.authorize_dispatch(&config, revision, Some(&job))?;
+        match case {
+            "clip" => { store.delete_event(event.id)?; }
+            "audio" => { store.expire_event_audio(event.id)?; }
+            _ => { store.delete_all_history()?; }
+        }
+        assert!(auth.authorize_dispatch(&config, revision, Some(&job)).is_err());
+    }
+    Ok(())
+}

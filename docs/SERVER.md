@@ -63,6 +63,10 @@ Local retention sets the audio cache on each laptop. Pending uploads survive aut
 
 The single worker uses a Longhorn RWO library claim, separate from its model cache. Keep one replica with Recreate upgrades. At mono 16 kHz PCM, budget about 110 MiB per hour of retained speech across all laptops. Monitor free space. For an independent backup use SQLite online backup or an application-consistent volume backup, then restore into an isolated directory and verify playback. The mounted data and replicas alone do not establish a recoverable off-cluster backup.
 
+The deletion retry protection requires a worker built with the removal ledger. Updating the
+desktop alone leaves the server unchanged. Verify the running image digest before relying
+on this behavior. The existing deployment pin predates the candidate worker.
+
 The worker verifies Authentik tokens on every library request and scopes all operations to the token subject. Browser forward-auth redirects break background clients. Health and readiness stay cluster-only. The packaged manifest pins the image digest and keeps access logging off at the ingress. Flux deployment and the Authentik blueprint are in HomeLab_ac.
 
 ## Queue health

@@ -1,0 +1,51 @@
+name: Native library acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/**']
+    paths:
+      - '.github/workflows/native-storage.yml'
+      - 'Cargo.*'
+      - 'crates/engine/**'
+permissions:
+  contents: read
+jobs:
+  storage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      MACOSX_DEPLOYMENT_TARGET: '15.4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Locate Apple libclang
+        if: runner.os == 'macOS'
+        run: echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
+      - name: Keychain and DPAPI recovery
+        if: runner.os != 'Linux'
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: "cargo test --locked -p tuldmi-engine --no-default-features --lib storage::"
+      - name: Linux engine dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libdbus-1-dev libssl-dev libclang-dev llvm gnome-keyring dbus-daemon
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+      - name: Secret Service, queue, capture and real speech
+        if: runner.os == 'Linux'
+        shell: dbus-run-session -- bash -e {0}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)"
+          openssl rand -hex 32 | tr -d '\n' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+          cargo clippy --locked -p tuldmi-engine --all-targets -- -D warnings
+          cargo test --locked -p tuldmi-engine
+          export TULDMI_TEST_MODEL="$RUNNER_TEMP/ggml-tiny.en.bin"
+          curl -fsSL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin -o "$TULDMI_TEST_MODEL"
+          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  $TULDMI_TEST_MODEL" | sha256sum --check
+          cargo test --locked -p tuldmi-engine --test engine --test visit --test whisper_backend -- --ignored

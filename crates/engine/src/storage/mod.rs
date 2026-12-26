@@ -1065,6 +1065,20 @@ impl Store {
     }
 
     // --- jobs -------------------------------------------------------------------------------
+    /// Final authorization for off-device dispatch. The same connection lock
+    /// serializes this read with deleting audio, an event or the entire library.
+    pub(crate) fn upload_allowed(&self, job: &Job) -> Result<bool> {
+        Ok(self.connection.lock().query_row(
+            "SELECT EXISTS(SELECT 1 FROM transcription_jobs j
+             JOIN audio_events e ON e.id = j.event_id
+             JOIN audio_assets a ON a.id = e.asset_id
+             WHERE j.event_id = ?1 AND j.state = 'running' AND j.attempts = ?2
+               AND a.rel_path IS NOT NULL AND a.expired_at IS NULL)",
+            params![job.event_id.to_string(), job.attempts],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Claim the oldest queued job: job -> running (attempts += 1), event -> transcribing.
     pub fn next_job(&self) -> Result<Option<Job>> {
         let mut connection = self.connection.lock();

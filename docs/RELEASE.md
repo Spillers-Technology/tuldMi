@@ -55,7 +55,12 @@ TULDMI_PULSE_TEST_SINK=simSpeaker TULDMI_PULSE_TEST_MIC=simMic \
   cargo test --locked -p tuldmi-engine --test linux_pulse captures_virtual -- --ignored
 ```
 
-Repeat on PulseAudio and PipeWire-Pulse. With consent from everyone nearby, use a private
+Repeat on PulseAudio and PipeWire-Pulse. In a disposable session only, set
+`TULDMI_PULSE_DISPOSABLE=yes` and run the same command with the filter
+`follows_virtual_default`. This changes the default to a new null output, restores the
+original default, then removes the pinned null output and verifies capture fails closed.
+
+With consent from everyone nearby, use a private
 session, low speaker volume and the built-in mic as default for the physical test. Set
 `TULDMI_PULSE_TEST_SINK` and `TULDMI_PULSE_TEST_MIC` to those real device names,
 set `TULDMI_PULSE_CONSENT=yes` for this command only and replace `captures_virtual` with

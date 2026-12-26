@@ -44,6 +44,19 @@ mobile/test-android-device.sh "$ANDROID_SERIAL"
 
 Do not treat compilation of androidTest sources as execution of these checks. Record the Gradle result and device Android version in the [phone checklist](PHONE-TEST.md).
 
+### Run instrumentation on an x86_64 emulator
+
+On the Linux builder, install the x86_64 Rust target and build the debug APK. Start a disposable Android 10 or newer AVD with an x86_64 system image and make it the only online device visible to the builder’s `adb`. Wait for Android to finish booting, then replace the example serial below with the one shown by `adb devices`.
+
+```sh
+rustup target add --toolchain 1.101.0 x86_64-linux-android
+TULDMI_ANDROID_TARGET=x86_64 npm run android:apk
+ANDROID_SERIAL=emulator-5554
+TULDMI_ANDROID_TARGET=x86_64 mobile/test-android-device.sh "$ANDROID_SERIAL"
+```
+
+The helper installs the debug app and test APK and runs the same Keystore, database and native audio tests. Record the emulator API level, revision and Gradle result. The [physical acceptance checks](PHONE-TEST.md) still require an authorized phone.
+
 ## Signing
 
 Use the project’s dedicated preview certificate. Keep the encrypted PKCS#12 file and its password outside the repository and outside the build environment. In a separate trusted signing environment use Android Build Tools 37.0.0. Supply the password on stdin or through the signing system’s secret file. Keep the same key for updates.
