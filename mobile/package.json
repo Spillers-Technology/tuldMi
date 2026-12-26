@@ -1,0 +1,8 @@
+{
+  "name": "tuldmi-android",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri"
+  }
+}

@@ -10,6 +10,9 @@
     "preview": "vite preview --port 1420 --strictPort",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
+    "android:web": "tsc -p mobile/web && vite build --config mobile/web/vite.config.ts",
+    "android:test": "vitest run --config mobile/web/vite.config.ts",
+    "android:apk": "bash mobile/build.sh",
     "tauri": "tauri"
   },
   "dependencies": {

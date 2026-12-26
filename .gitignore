@@ -14,3 +14,12 @@ __pycache__/
 src-tauri/binaries/
 # sherpa-onnx prebuilt static libraries, fetched by scripts/sherpa-libs.mjs
 /.sherpa-onnx/
+/mobile/src-tauri/gen/
+/mobile/src-tauri/target/
+/mobile/src-tauri/icons/
+/mobile/out/
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab

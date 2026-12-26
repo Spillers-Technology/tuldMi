@@ -72,6 +72,9 @@ what is **not** yet protected (no encryption at rest): [docs/PRIVACY.md](docs/PR
 
 ## Platforms
 
+The [Android engineering preview](mobile/README.md) is for fictional visits only.
+The physical-device and privacy checks in [#32](https://github.com/Spillers-Technology/tuldMi/issues/32) are still open.
+
 | Platform | Status |
 |---|---|
 | Windows 11 x64 | **Supported** — mic + WASAPI loopback (verified) |

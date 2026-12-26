@@ -20,6 +20,8 @@ pub mod cpal_provider;
 pub mod fake;
 #[cfg(target_os = "macos")]
 pub mod macos_tap;
+#[cfg(feature = "whisper")]
+pub mod visit;
 
 use std::time::Instant;
 

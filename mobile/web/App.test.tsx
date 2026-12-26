@@ -1,0 +1,154 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { Unlocked } from "./bridge";
+
+const action = vi.fn();
+
+function session(): Unlocked {
+  return {
+    locked: false, model: "ready", message: null, mic: true, notifications: true,
+    state: "idle", elapsedMs: 0, error: null, retentionDays: 7, playingId: null,
+    visits: [{
+      id: 12, startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000, interrupted: false,
+      segments: [
+        { id: 1, offsetMs: 0, durationMs: 1200, status: "done", text: "Synthetic beginning" },
+        { id: 2, offsetMs: 2000, durationMs: 2300, status: "done", text: "Second phrase" },
+      ],
+    }],
+  };
+}
+let data: Unlocked;
+const refresh = () => fireEvent(document, new Event("visibilitychange"));
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+beforeEach(() => {
+  data = session();
+  window.TuldMi = { action, snapshot: () => JSON.stringify(data) };
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+});
+
+afterEach(() => {
+  cleanup();
+  action.mockReset();
+  vi.restoreAllMocks();
+  delete window.TuldMi;
+});
+
+it("requires explicit consent, requests permissions from Start and stays idle on denial", () => {
+  data.mic = data.notifications = false;
+  data.model = "missing";
+  render(<App />);
+  click("New visit");
+  expect(screen.getByText(/Allow microphone access and notifications/)).toBeTruthy();
+  expect(action).not.toHaveBeenCalled();
+  data.error = "Permission denied";
+  click("Consent confirmed · Start");
+  expect(action).toHaveBeenCalledWith("start", "");
+  expect(screen.getByRole("alert").textContent).toContain("Permission denied");
+  expect(screen.queryByText("Recording")).toBeNull();
+  click("Download model");
+  expect(action).toHaveBeenCalledWith("download", "");
+});
+
+it("shows recording, paused and stopping only when confirmed by the service", () => {
+  data.state = "recording";
+  data.elapsedMs = 125000;
+  render(<App />);
+  expect(screen.getByText("2:05")).toBeTruthy();
+  click("Pause");
+  expect(action).toHaveBeenCalledWith("pause", "");
+  expect(screen.getByText("Recording")).toBeTruthy();
+  data.state = "paused";
+  refresh();
+  click("Resume");
+  expect(action).toHaveBeenCalledWith("resume", "");
+  click("Stop visit");
+  expect(action).toHaveBeenCalledWith("stop", "");
+  data.state = "stopping";
+  refresh();
+  expect(screen.getByText("Stopping…")).toBeTruthy();
+  expect(screen.queryByText("New visit")).toBeNull();
+});
+
+it("searches locally, keeps the whole visit in scope for copy and clears on hide", () => {
+  render(<App />);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "PHRASE" } });
+  fireEvent.click(screen.getByText("phrase"));
+  expect(screen.getByText("Synthetic beginning")).toBeTruthy();
+  expect(action).not.toHaveBeenCalled();
+  click("Copy whole visit");
+  expect(action).toHaveBeenLastCalledWith("copy", "12");
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("Copy whole visit");
+  expect(action).toHaveBeenLastCalledWith("copyPlain", "12");
+  click("Play 0:02");
+  expect(action).toHaveBeenLastCalledWith("replay", "2");
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  refresh();
+  expect(screen.queryByText("Synthetic beginning")).toBeNull();
+  expect(screen.queryByText("Copy whole visit")).toBeNull();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  refresh();
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  expect(screen.queryByText("Copy whole visit")).toBeNull();
+});
+
+it("warns about interrupted and pending visits, prevents partial copy and confirms deletion", () => {
+  data.visits[0].interrupted = true;
+  data.visits[0].segments[1].status = "failed";
+  data.visits[0].segments[1].text = null;
+  render(<App />);
+  fireEvent.click(screen.getByText("Synthetic beginning"));
+  expect(screen.getByText(/Recording was interrupted/)).toBeTruthy();
+  expect(screen.queryByText("Copy whole visit")).toBeNull();
+  click("Retry failed transcripts");
+  expect(action).toHaveBeenLastCalledWith("retry", "");
+  click("Delete visit");
+  expect(within(screen.getByRole("dialog")).getByText(/Unfinished transcription/)).toBeTruthy();
+  click("Cancel");
+  expect(action).not.toHaveBeenCalledWith("delete", "12");
+  click("Delete visit");
+  click("Delete permanently");
+  expect(action).toHaveBeenLastCalledWith("delete", "12");
+});
+
+it("requires confirmation before applying retention changes", () => {
+  render(<App />);
+  click("Keep visits for 7 days");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "1" } });
+  expect(screen.getByText(/permanently delete older/)).toBeTruthy();
+  expect(action).not.toHaveBeenCalled();
+  click("Save retention");
+  expect(action).toHaveBeenCalledWith("retention", "1");
+});
+
+it("drops history, search and controls if native authentication expires or the bridge fails", () => {
+  render(<App />);
+  expect(screen.getByText("Synthetic beginning")).toBeTruthy();
+  window.TuldMi!.snapshot = () => JSON.stringify({ ...data, locked: true });
+  refresh();
+  expect(screen.queryByText("Synthetic beginning")).toBeNull();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  click("Unlock visits");
+  expect(action).toHaveBeenCalledWith("unlock", "");
+  delete window.TuldMi;
+  refresh();
+  expect(screen.getByText(/Visit controls unavailable/)).toBeTruthy();
+  expect(screen.queryByText("New visit")).toBeNull();
+});
+
+it("acknowledges a covered screen only after removing the transcript", () => {
+  const ready = vi.fn(() => {
+    expect(screen.queryByText("Synthetic beginning")).toBeNull();
+    expect(screen.getByText("Unlock visits")).toBeTruthy();
+  });
+  window.TuldMi!.lockedScreenReady = ready;
+  render(<App />);
+  expect(screen.getByText("Synthetic beginning")).toBeTruthy();
+  ready.mockClear();
+  window.TuldMi!.snapshot = () => JSON.stringify({ locked: true, message: null });
+  refresh();
+  expect(ready).toHaveBeenCalledOnce();
+});

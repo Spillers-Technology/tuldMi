@@ -1,0 +1,25 @@
+[package]
+name = "tuldmi-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+# Keep Android's JNI, CLI and feature graph independent of desktop sidecars.
+[workspace]
+resolver = "3"
+
+[lib]
+name = "tuldmi_android"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+jni = "0.21"
+tauri = { version = "=2.12.5", features = [] }
+tuldmi-engine = { path = "../../crates/engine" }
+
+[profile.release]
+strip = true

@@ -1,0 +1,16 @@
+{
+  "productName": "tuldMi Preview",
+  "version": "0.1.0",
+  "identifier": "us.spillerstech.tuldmi",
+  "build": { "frontendDist": "../web/dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "android": { "minSdkVersion": 29, "versionCode": 1 }
+  }
+}
