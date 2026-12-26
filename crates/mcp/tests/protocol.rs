@@ -1,5 +1,7 @@
 //! The contract over a real transport: the built `tuldmi-mcp` binary on a synthetic history,
-//! spoken to over its stdin/stdout like an MCP client would.
+//! spoken to over its stdin/stdout like an MCP client would. A headless Mac
+//! can use a second process with the test driver's Keychain identity for
+//! encrypted fixtures. The interactive cross-app grant is a device test.
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -11,52 +13,7 @@ use uuid::Uuid;
 
 const DAY: i64 = 86_400_000;
 
-// The test driver and the MCP executable are distinct Keychain clients.
-// On an ephemeral hosted runner the ad-hoc binaries cannot interact with
-// Keychain permission dialogs. Only the synthetic, public test value below
-// can be read without a prompt there. The native engine tests still use
-// normal provisioning and the OS default protections.
-#[cfg(target_os = "macos")]
-struct FixtureKey(Uuid);
-
-#[cfg(target_os = "macos")]
-impl FixtureKey {
-    const SERVICE: &'static str = "com.spillerstech.tuldmi.history.v1";
-
-    fn create(dir: &Path) -> Self {
-        let id = Uuid::new_v4();
-        let mut create = Command::new("/usr/bin/security");
-        create.args(["add-generic-password", "-s", Self::SERVICE, "-a", &id.to_string()]);
-        if std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
-            && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
-        {
-            create.arg("-A");
-        } else {
-            create.arg("-T").arg(std::env::current_exe().unwrap())
-                .args(["-T", env!("CARGO_BIN_EXE_tuldmi-mcp")]);
-        }
-        let status = create.args(["-w", &"x".repeat(64)]).status().unwrap();
-        assert!(status.success(), "could not provision synthetic MCP fixture");
-        let key = Self(id);
-        std::fs::write(dir.join("tuldmi.key.pending"), id.as_bytes()).unwrap();
-        key
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for FixtureKey {
-    fn drop(&mut self) {
-        let _ = Command::new("/usr/bin/security")
-            .args(["delete-generic-password", "-s", Self::SERVICE, "-a", &self.0.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
 struct History {
-    #[cfg(target_os = "macos")]
-    _key: FixtureKey,
     dir: tempfile::TempDir,
     me: Uuid,
     remote: Uuid,
@@ -70,8 +27,6 @@ fn now() -> i64 {
 
 fn history() -> History {
     let dir = tempfile::tempdir().unwrap();
-    #[cfg(target_os = "macos")]
-    let key = FixtureKey::create(dir.path());
     let store = Store::open(dir.path()).unwrap();
     let t = now() - 3_600_000;
     let session = store.start_session(t - 60_000).unwrap();
@@ -96,11 +51,7 @@ fn history() -> History {
     let segment = NewSegment { start_ms: 0, end_ms: 5_000, text: "great the deck is what the board wants".into(), confidence: None, speaker_id: Some(dana.id) };
     store.save_transcript_with_speakers(remote, &[segment], Some("en"), "tiny", SpeakersState::Done).unwrap();
     let old = add(Source::Mic, now() - 40 * DAY, "an old deck from last month", None);
-    History {
-        #[cfg(target_os = "macos")]
-        _key: key,
-        dir, me, remote, old, audio,
-    }
+    History { dir, me, remote, old, audio }
 }
 
 fn set(dir: &Path, mcp: McpSettings) {
@@ -121,11 +72,38 @@ struct Client {
     next: i64,
 }
 
+// Only a signed-in user can approve another executable's initial access
+// to the login Keychain. Keep the real protected fixture and wire protocol
+// on hosted Macs without changing any item's access controls.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "child process for headless Keychain fixtures"]
+fn fixture_server() {
+    let Some(dir) = std::env::var_os("TULDMI_MCP_FIXTURE_DIR") else { return };
+    tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_target(false).init();
+    let server = tuldmi_mcp::McpServer::new(dir.into(), tuldmi_mcp::sibling_app(), env!("CARGO_PKG_VERSION"));
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "fixture-ready").unwrap();
+    out.flush().unwrap();
+    tuldmi_mcp::serve(&server, BufReader::new(std::io::stdin().lock()), out).unwrap();
+}
+
 impl Client {
     fn start(dir: &Path) -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tuldmi-mcp"))
-            .arg("--data-dir")
-            .arg(dir)
+        let headless = cfg!(target_os = "macos")
+            && std::env::var_os("TULDMI_HEADLESS_KEYCHAIN_TESTS").is_some()
+            && dir.join("tuldmi.key").is_file();
+        let mut command = if headless {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", "fixture_server", "--ignored", "--nocapture"])
+                .env("TULDMI_MCP_FIXTURE_DIR", dir);
+            cmd
+        } else {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tuldmi-mcp"));
+            cmd.arg("--data-dir").arg(dir);
+            cmd
+        };
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -133,6 +111,20 @@ impl Client {
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
+        #[cfg(target_os = "macos")]
+        let stdout = if headless {
+            let mut reader = stdout;
+            // Consume the test runner banner before the first JSON message.
+            let mut banner = String::new();
+            loop {
+                banner.clear();
+                assert!(reader.read_line(&mut banner).unwrap() > 0, "fixture failed to start");
+                if banner.trim_end().ends_with("fixture-ready") { break; }
+            }
+            reader
+        } else {
+            stdout
+        };
         Client { child, stdin, stdout, next: 1 }
     }
 
