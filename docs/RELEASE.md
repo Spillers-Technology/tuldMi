@@ -131,8 +131,12 @@ Entra identity the signer role on `primary-profile`. Save its three printed IDs 
 GitHub `release` environment.
 
 Dispatch the [Windows workflow](../.github/workflows/windows-library-preview.yml)
-with `sign` enabled on `main` or a `v*` tag. Review the source ref before approving
-the `release` deployment. The build runner compiles and stages unsigned x64 executables.
+with `sign` enabled on `main`, a `v*` tag, or a candidate branch under `release/`
+added by exact name to the environment for pre-tag acceptance. Review the commit
+SHA before approving the `release` deployment. Remove the candidate branch from
+the environment when its signing attempt is complete. The build runner compiles
+and stages unsigned x64 executables. An unprivileged runner rehearses packaging
+and installation before the protected job starts.
 The protected runner uses OIDC to sign them and package the NSIS installer. A fresh
 runner verifies and silently installs the package without Azure access. Use the
 `tuldMi-Windows-x64-Vulkan-signed` artifact from the successful verification job

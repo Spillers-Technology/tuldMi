@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign with Azure Artifact Signing (approved main or v* refs only)
+        description: Sign with Azure Artifact Signing on an approved release ref
         type: boolean
         default: false
   push:
@@ -19,8 +19,8 @@ jobs:
         if: inputs.sign
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:GITHUB_REF -cnotlike 'refs/tags/v*') {
-              throw 'Signing requires main or a version tag.'
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:GITHUB_REF -cnotlike 'refs/tags/v*' -and $env:GITHUB_REF -cnotlike 'refs/heads/release/*') {
+              throw 'Signing requires main, a version tag, or an approved release candidate branch.'
           }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -92,7 +92,6 @@ jobs:
 
   preview:
     needs: build
-    if: ${{ !inputs.sign }}
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,6 +124,7 @@ jobs:
           $installer = "C:/tm-build/release/bundle/nsis/tuldMi_${version}_x64-vulkan-setup.exe"
           ./scripts/verify-windows-release.ps1 -Installer $installer -Install -Unsigned
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !inputs.sign }}
         with:
           name: tuldMi-Windows-x64-Vulkan-preview
           path: |
@@ -133,8 +133,10 @@ jobs:
           if-no-files-found: error
 
   sign:
-    needs: build
-    if: inputs.sign && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # GitHub's release environment admits only main, version tags and any
+    # individually allowlisted candidate branch. Approval is still required.
+    needs: [build, preview]
+    if: inputs.sign
     runs-on: windows-2022
     environment: release
     permissions:
