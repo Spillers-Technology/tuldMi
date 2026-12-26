@@ -104,7 +104,18 @@ jobs:
           image='system-images;android-34;default;x86_64'
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" 'emulator' 'platform-tools' "$image"
-          echo no | "$tools/avdmanager" create avd --name storage --package "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$tools/avdmanager" create avd --force --name storage --package "$image" --device pixel_5 </dev/null
+          # Some command-line tools use the XDG preferences directory.
+          if [[ ! -f "$ANDROID_AVD_HOME/storage.ini" ]]; then
+            ini=$(find "$HOME/.android" "$HOME/.config" "$ANDROID_USER_HOME" -name storage.ini -type f -print -quit 2>/dev/null || true)
+            test -n "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx storage
           test -c /dev/kvm
           if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; fi
           export ANDROID_SERIAL=emulator-5554
