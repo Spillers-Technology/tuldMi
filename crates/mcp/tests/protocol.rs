@@ -11,7 +11,49 @@ use uuid::Uuid;
 
 const DAY: i64 = 86_400_000;
 
+// The test driver and the MCP executable are distinct Keychain clients.
+// Give only these binaries access to this synthetic item so a headless run
+// never waits for the interactive first-access prompt. Production profiles
+// still use the OS default access controls.
+#[cfg(target_os = "macos")]
+struct FixtureKey(Uuid);
+
+#[cfg(target_os = "macos")]
+impl FixtureKey {
+    const SERVICE: &'static str = "com.spillerstech.tuldmi.history.v1";
+
+    fn create(dir: &Path) -> Self {
+        let id = Uuid::new_v4();
+        let status = Command::new("/usr/bin/security")
+            .args(["add-generic-password", "-s", Self::SERVICE, "-a", &id.to_string()])
+            .arg("-T")
+            .arg(std::env::current_exe().unwrap())
+            .args(["-T", env!("CARGO_BIN_EXE_tuldmi-mcp")])
+            // A public fixture value, never a user's secret.
+            .args(["-w", &"x".repeat(64)])
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not provision synthetic MCP fixture");
+        let key = Self(id);
+        std::fs::write(dir.join("tuldmi.key.pending"), id.as_bytes()).unwrap();
+        key
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for FixtureKey {
+    fn drop(&mut self) {
+        let _ = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", Self::SERVICE, "-a", &self.0.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
 struct History {
+    #[cfg(target_os = "macos")]
+    _key: FixtureKey,
     dir: tempfile::TempDir,
     me: Uuid,
     remote: Uuid,
@@ -25,6 +67,8 @@ fn now() -> i64 {
 
 fn history() -> History {
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(target_os = "macos")]
+    let key = FixtureKey::create(dir.path());
     let store = Store::open(dir.path()).unwrap();
     let t = now() - 3_600_000;
     let session = store.start_session(t - 60_000).unwrap();
@@ -49,7 +93,11 @@ fn history() -> History {
     let segment = NewSegment { start_ms: 0, end_ms: 5_000, text: "great the deck is what the board wants".into(), confidence: None, speaker_id: Some(dana.id) };
     store.save_transcript_with_speakers(remote, &[segment], Some("en"), "tiny", SpeakersState::Done).unwrap();
     let old = add(Source::Mic, now() - 40 * DAY, "an old deck from last month", None);
-    History { dir, me, remote, old, audio }
+    History {
+        #[cfg(target_os = "macos")]
+        _key: key,
+        dir, me, remote, old, audio,
+    }
 }
 
 fn set(dir: &Path, mcp: McpSettings) {
