@@ -35,7 +35,7 @@ jobs:
           $file = Get-Item -LiteralPath (Join-Path $original 'tuldmi-mcp-x86_64-pc-windows-msvc.exe')
           ./scripts/verify-windows-release.ps1 -Files $file.FullName -Unsigned -RequireX64
           Get-FileHash $file.FullName | Format-List Hash
-          foreach ($name in 'action','manual','control') {
+          foreach ($name in 'action','manual') {
             $dest = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP $name)
             Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $dest 'helper.exe')
           }
@@ -70,7 +70,7 @@ jobs:
       - name: Verify publisher and timestamp without executing signed code
         shell: pwsh
         run: ./scripts/verify-windows-release.ps1 -Files "$env:RUNNER_TEMP/action/helper.exe" -RequireX64
-      - name: Reproduce the Tauri callback outside the bundler on identical bytes
+      - name: Verify the fixed Tauri callback outside the bundler on identical bytes
         shell: pwsh
         env:
           TULDMI_SIGN_CI: '1'
@@ -84,9 +84,5 @@ jobs:
           $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object { [version]($_.Directory.Parent.Name) } -Descending | Select-Object -First 1
           Write-Host "SDK $($tool.FullName)"
           powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/sign-windows.ps1 -Files "$env:RUNNER_TEMP/manual/helper.exe"
-          if ($LASTEXITCODE -eq 0) { Write-Host 'Original callback succeeded outside Tauri'; exit 0 }
-          $env:TULDMI_SIGN_DLIB = "$env:LOCALAPPDATA/ArtifactSigning/Microsoft.ArtifactSigning.Client/Microsoft.ArtifactSigning.Client.1.0.128/bin/x64/Azure.CodeSigning.Dlib.dll"
-          if (-not (Test-Path $env:TULDMI_SIGN_DLIB)) { throw 'Reference DLL unavailable' }
-          powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/sign-windows.ps1 -Files "$env:RUNNER_TEMP/control/helper.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Both manual clients failed' }
-          Write-Host 'Only the client changed for the successful control'
+          if ($LASTEXITCODE -ne 0) { throw 'Callback failed' }
+          ./scripts/verify-windows-release.ps1 -Files "$env:RUNNER_TEMP/manual/helper.exe" -RequireX64
