@@ -7,10 +7,12 @@ import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -234,9 +236,45 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         val visits = JSONArray()
         for (visit in headers()) {
             visit.remove("last")
+            visit.remove("transferId")
             visits.put(visit.put("segments", JSONArray(segments(visit.getLong("id")))))
         }
         return visits
+    }
+
+    @Synchronized fun transfer(visit: Long): String = transaction {
+        val header = db.rawQuery("SELECT header FROM visits WHERE id=?", arrayOf(visit.toString())).use {
+            check(it.moveToFirst()) { "This visit was deleted." }
+            unpack("visit:$visit", it.getBlob(0))
+        }
+        check(!header.isNull("endedAt")) { "Stop recording before sending this visit." }
+        val id = header.optString("transferId").ifEmpty {
+            UUID.randomUUID().toString().also { header.put("transferId", it); save(visit, header) }
+        }
+        var encodedBytes = 0
+        val clips = JSONArray()
+        db.rawQuery("SELECT id,detail,audio FROM segments WHERE visit=? ORDER BY id",
+            arrayOf(visit.toString())).use {
+            while (it.moveToNext()) {
+                val row = it.getLong(0)
+                val detail = unpack("detail:$visit:$row", it.getBlob(1))
+                val opus = cipher.open("audio:$visit:$row", it.getBlob(2))
+                try {
+                    encodedBytes += ((opus.size + 2) / 3) * 4
+                    check(encodedBytes + clips.length() * 96 + 256 <= 24 * 1024 * 1024) {
+                        "This visit is too large to send."
+                    }
+                    clips.put(JSONObject().put("offsetMs", detail.getLong("offsetMs"))
+                        .put("durationMs", detail.getLong("durationMs"))
+                        .put("opus", Base64.encodeToString(opus, Base64.NO_WRAP)))
+                } finally {
+                    opus.fill(0)
+                }
+            }
+        }
+        check(clips.length() > 0) { "This visit has no speech clips to send." }
+        JSONObject().put("version", 1).put("id", id).put("startedAtMs", header.getLong("startedAt"))
+            .put("endedAtMs", header.getLong("endedAt")).put("clips", clips).toString()
     }
 
     @Synchronized fun transcript(visit: Long, plain: Boolean): String {

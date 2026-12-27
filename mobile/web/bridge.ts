@@ -22,6 +22,9 @@ export interface Unlocked {
   message: string | null;
   mic: boolean;
   notifications: boolean;
+  platform?: "ios";
+  phoneTransfer?: boolean;
+  sendingVisit?: boolean;
   state: "idle" | "starting" | "recording" | "paused" | "stopping";
   elapsedMs: number;
   error: string | null;
@@ -32,7 +35,7 @@ export interface Unlocked {
 
 type Snapshot = Unlocked | { locked: true; message: string | null };
 type Action = "unlock" | "lock" | "start" | "pause" | "resume" | "stop" | "download" | "retry"
-  | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain";
+  | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop";
 
 declare global {
   interface Window {
@@ -47,7 +50,7 @@ declare global {
 const locked: Snapshot = { locked: true, message: null };
 const unavailable: Snapshot = {
   locked: true,
-  message: "Visit controls unavailable. Reopen the Android app. Check the recording notification before leaving.",
+  message: "Visit controls unavailable. Reopen tuldMi to reconnect with the recorder.",
 };
 
 // Native state is authoritative, including permission changes and notification controls.

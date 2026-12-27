@@ -1,0 +1,27 @@
+name: TuldMiPhone
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  TuldMiPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: TuldMi
+        excludes: [Info.plist, TuldMiNative.h]
+      - path: Resources/Web
+        type: folder
+        buildPhase: resources
+      - path: Resources/ggml-silero-v6.2.0.bin
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: us.spillerstech.tuldmi
+        PRODUCT_NAME: tuldMi
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        INFOPLIST_FILE: TuldMi/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: TuldMi/TuldMiNative.h
+        TARGETED_DEVICE_FAMILY: "1,2"
+        OTHER_LDFLAGS: ["$(inherited)", "$(TULDMI_NATIVE_LIBRARY)", "-lc++", "-liconv", "-lresolv", "-lsqlite3"]

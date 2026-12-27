@@ -31,3 +31,8 @@ tuldmi.db
 tuldmi.db-*
 visits.db
 visits.db-*
+
+# Generated iOS resources, native output and project
+/ios/Resources/
+/ios/TuldMiPhone.xcodeproj/
+/ios/native/target/

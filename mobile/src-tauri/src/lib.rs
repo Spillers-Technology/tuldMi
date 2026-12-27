@@ -1,4 +1,7 @@
+#[cfg(target_os = "android")]
 mod speech;
+#[cfg(target_os = "android")]
+mod phone_transfer;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[tauri::mobile_entry_point]

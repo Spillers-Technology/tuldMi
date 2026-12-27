@@ -32,6 +32,9 @@ sed -i -e '/testInstrumentationRunner =/d' -e '/^    defaultConfig {/a\        t
 # Set the suffix directly, independent of how the generator declares debug.
 cat >>"$app/build.gradle.kts" <<'GRADLE'
 
+dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+}
 android {
     buildTypes.getByName("debug").applicationIdSuffix = ".debug"
 }

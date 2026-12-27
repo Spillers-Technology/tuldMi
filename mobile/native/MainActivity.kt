@@ -1,6 +1,7 @@
 package us.spillerstech.tuldmi
 
 import android.Manifest
+import android.app.Dialog
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.ClipData
@@ -17,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class MainActivity : TauriActivity() {
     private val session by lazy { VisitSession.get(applicationContext) }
@@ -28,6 +30,8 @@ class MainActivity : TauriActivity() {
     private var startOnResume = false
     private var browser: WebView? = null
     private var coverGeneration = 0L
+    private var scanner: Dialog? = null
+    private var sendingVisit = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -65,6 +69,8 @@ class MainActivity : TauriActivity() {
 
     override fun onPause() {
         visible = false
+        scanner?.dismiss()
+        scanner = null
         session.stopPlayback()
         super.onPause()
     }
@@ -144,6 +150,37 @@ class MainActivity : TauriActivity() {
         message = "Transcript copied."
     }
 
+    private fun sendVisit(id: Long) {
+        if (!allowed() || session.commands.state != "idle" || sendingVisit || scanner?.isShowing == true) return
+        if (!granted(Manifest.permission.CAMERA)) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA)) {
+                if (!granted(Manifest.permission.CAMERA)) {
+                    message = "Allow camera access to scan the desktop’s pairing code."
+                } else if (allowed()) {
+                    sendVisit(id)
+                }
+            }
+            return
+        }
+        scanner = scanDesktopCode { code ->
+            if (!allowed() || sendingVisit) return@scanDesktopCode
+            sendingVisit = true
+            message = "Sending visit to the desktop…"
+            thread(name = "visit-transfer") {
+                val result = try {
+                    transferMessage(PhoneTransfer.send(code, session.store.transfer(id)))
+                } catch (e: Exception) {
+                    e.message?.takeIf { e is IllegalStateException && it.length in 1..160 }
+                        ?: "Couldn’t send this visit. Check the desktop and try a fresh code."
+                }
+                runOnUiThread {
+                    sendingVisit = false
+                    if (allowed()) message = result
+                }
+            }
+        }
+    }
+
     private inner class Bridge {
         @JavascriptInterface fun lockedScreenReady() {
             runOnUiThread {
@@ -165,6 +202,8 @@ class MainActivity : TauriActivity() {
             return try {
                 val result = session.snapshot()
                     .put("locked", false)
+                    .put("phoneTransfer", true)
+                    .put("sendingVisit", sendingVisit)
                     .put("mic", granted(Manifest.permission.RECORD_AUDIO))
                     .put("notifications", checkNotNull(getSystemService(NotificationManager::class.java)).areNotificationsEnabled())
                     .put("model", NativeSpeech.status(applicationContext))
@@ -198,6 +237,7 @@ class MainActivity : TauriActivity() {
                             "replay" -> session.replay(arg.toLong())
                             "stopPlayback" -> session.stopPlayback()
                             "copy", "copyPlain" -> copy(arg.toLong(), name == "copyPlain")
+                            "sendDesktop" -> sendVisit(arg.toLong())
                         }
                     }
                 } catch (_: Exception) {

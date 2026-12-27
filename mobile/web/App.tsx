@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowLeft, Check, ChevronRight, CircleAlert, Copy, Download, Fingerprint, HardDrive,
-  Lock, Mic, Pause, Play, Search, ShieldCheck, Square, Trash2, X,
+  Lock, Mic, Pause, Play, QrCode, Search, ShieldCheck, Square, Trash2, X,
 } from "lucide-react";
 import { Logo } from "../../src/components/shell/Logo";
 import { clockSeconds, dayKey, dayLabel, mediaTime, stamp } from "../../src/lib/time";
@@ -31,7 +31,7 @@ function Welcome({ send }: { send: Send }) {
       <p>Search for a phrase, replay the moment or copy the whole transcript into your notes.</p>
       <ul>
         <li><Mic /><div><b>Record with the screen off</b>
-          Pause or stop from the notification.</div></li>
+          Open tuldMi to pause or stop.</div></li>
         <li><HardDrive /><div><b>Transcribe offline</b>
           Download the English model once. Your phone does the rest.</div></li>
         <li><ShieldCheck /><div><b>Choose what to keep</b>
@@ -66,11 +66,13 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
         <Dialog.Content className="sheet">
           <Dialog.Title>Start recording?</Dialog.Title>
           <Dialog.Description>
-            Confirm everyone agrees to be recorded. You can pause or stop from the notification, even while locked.
+            Confirm everyone agrees to be recorded. {data.platform === "ios"
+              ? "Open tuldMi to pause or stop."
+              : "You can pause or stop from the notification, even while locked."}
           </Dialog.Description>
           {(!data.mic || !data.notifications) && <p>
             Allow {(!data.mic && !data.notifications) ? "microphone access and notifications" : !data.mic ? "microphone access" : "notifications"} to begin.
-            If Android no longer asks, allow access in Settings → Apps → tuldMi Preview.
+            If prompted, allow access for tuldMi in your phone’s Settings.
           </p>}
           {data.model !== "ready" && <p>Transcription waits for the English model.</p>}
           <Dialog.Close asChild>
@@ -225,6 +227,10 @@ function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; s
         <button className="primary wide" onClick={() => send(plain ? "copyPlain" : "copy", visit.id)}><Copy />Copy whole visit</button>
         <label className="check"><input type="checkbox" checked={plain} onChange={e => setPlain(e.target.checked)} />Plain text without timestamps</label>
       </div>}
+      {data.phoneTransfer && finished && visit.segments.length > 0 &&
+        <button className="secondary wide" disabled={data.sendingVisit || data.state !== "idle"} onClick={() => send("sendDesktop", visit.id)}>
+          <QrCode />{data.sendingVisit ? "Sending visit…" : "Send to desktop"}
+        </button>}
       {backlog && <p className="notice">{backlog}. Copy is available after transcription finishes.</p>}
       {data.state !== "idle" && <p>Stop recording before playback.</p>}
       {!visit.segments.length && <p>No speech saved.</p>}

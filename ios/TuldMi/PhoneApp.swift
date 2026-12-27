@@ -1,0 +1,703 @@
+import AVFoundation
+import CryptoKit
+import LocalAuthentication
+import UIKit
+import VisionKit
+import WebKit
+
+@main
+final class PhoneApp: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = VisitController()
+        window.makeKeyAndVisible()
+        self.window = window
+        return true
+    }
+}
+
+private final class WebFiles: NSObject, WKURLSchemeHandler {
+    static let origin = "tuldmi-app://local"
+    private let types = [
+        "html": "text/html", "js": "text/javascript", "css": "text/css",
+        "woff2": "font/woff2", "woff": "font/woff", "svg": "image/svg+xml",
+    ]
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url, url.scheme == "tuldmi-app", url.host == "local",
+              task.request.httpMethod == "GET", let root = Bundle.main.resourceURL?.appendingPathComponent("Web")
+        else { task.didFailWithError(VisitFailure.invalid); return }
+        let file = root.appendingPathComponent(String(url.path.dropFirst())).standardizedFileURL
+        guard file.path.hasPrefix(root.path + "/"), let type = types[file.pathExtension],
+              let bytes = try? Data(contentsOf: file), let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                    "Content-Type": type,
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'",
+                ]
+              ) else { task.didFailWithError(VisitFailure.unavailable); return }
+        task.didReceive(response)
+        task.didReceive(bytes)
+        task.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+private final class BridgeHandler: NSObject, WKScriptMessageHandler {
+    weak var controller: VisitController?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              message.frameInfo.request.url?.absoluteString == WebFiles.origin + "/index.html",
+              let body = message.body as? [String: String], let action = body["name"]
+        else { return }
+        controller?.action(action, id: body["arg"].flatMap(Int64.init))
+    }
+}
+
+private final class NativeOutput {
+    var text = ""
+    var pcm: [Float] = []
+
+    var context: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
+
+    static let writeText: TuldMiBytes = { context, bytes, count in
+        guard let context, let bytes else { return }
+        Unmanaged<NativeOutput>.fromOpaque(context).takeUnretainedValue().text =
+            String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+    }
+
+    static let writePCM: TuldMiSamples = { context, samples, count in
+        guard let context, let samples else { return }
+        Unmanaged<NativeOutput>.fromOpaque(context).takeUnretainedValue().pcm =
+            Array(UnsafeBufferPointer(start: samples, count: count))
+    }
+}
+
+final class VisitController: UIViewController, WKNavigationDelegate, DataScannerViewControllerDelegate {
+    private let cover = UIView()
+    private var web: WKWebView!
+    private var pageLoaded = false
+    private var unlocked = false
+    private var auth: LAContext?
+    private var lastMessage: String?
+    private var errorMessage: String?
+    private var vault: VisitVault?
+    private var visits: [PhoneVisit] = []
+    private var capture: SpeechCapture?
+    private var activeId: Int64?
+    private var origin: ContinuousClock.Instant?
+    private var state = "idle"
+    private var timer: Timer?
+    private var nextId: Int64 = 0
+    private var playingId: Int64?
+    private var playback: (AVAudioEngine, AVAudioPlayerNode)?
+    private let worker = DispatchQueue(label: "tuldmi.speech", qos: .utility)
+    private var processing = false
+    private var downloading = false
+    private var pendingStart = false
+    private var scanning: (DataScannerViewController, Int64)?
+    private var sending = false
+    private var settingsDays: Int { (UserDefaults.standard.object(forKey: "retentionDays") as? Int) ?? 7 }
+    private var allowed: Bool { unlocked && UIApplication.shared.applicationState == .active }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(WebFiles(), forURLScheme: "tuldmi-app")
+        let handler = BridgeHandler()
+        handler.controller = self
+        configuration.userContentController.add(handler, name: "visitAction")
+        let script = """
+        (() => {
+          let current = '{"locked":true,"message":null}';
+          window.TuldMi = {
+            snapshot: () => current,
+            action: (name, arg) => window.webkit.messageHandlers.visitAction.postMessage({name, arg}),
+            lockedScreenReady: () => window.webkit.messageHandlers.visitAction.postMessage({name: 'ready'}),
+            setSnapshot: value => { current = JSON.stringify(value); },
+          };
+        })();
+        """
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        cover.backgroundColor = .systemBackground
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(cover)
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            web.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            cover.topAnchor.constraint(equalTo: view.topAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            cover.leadingAnchor.constraint(equalTo: view.leadingAnchor), cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        if let url = URL(string: WebFiles.origin + "/index.html") { web.load(URLRequest(url: url)) }
+
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(mask), name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(audioChanged(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.elapsed >= 3_600_000 { self.finish(interrupted: false) }
+            self.publish()
+        }
+    }
+
+    deinit {
+        timer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        if let speechModel { tuldmi_speech_close(speechModel) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let okay = navigationAction.request.url?.absoluteString == WebFiles.origin + "/index.html"
+            && navigationAction.targetFrame?.isMainFrame == true
+        decisionHandler(okay ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded = true
+        publish()
+        cover.isHidden = UIApplication.shared.applicationState == .active
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        lock()
+        pageLoaded = false
+        webView.reload()
+    }
+
+    @objc private func mask() {
+        cover.isHidden = false
+        stopPlayback()
+    }
+
+    @objc private func background() {
+        pendingStart = false
+        if let scanner = scanning?.0 {
+            scanner.stopScanning()
+            scanner.navigationController?.dismiss(animated: false)
+            scanning = nil
+        }
+        lock()
+    }
+
+    @objc private func foreground() {
+        if pendingStart && allowed {
+            pendingStart = false
+            start()
+        }
+        cover.isHidden = allowed
+        publish()
+    }
+
+    @objc private func interrupted(_ notification: Notification) {
+        guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                == AVAudioSession.InterruptionType.began.rawValue
+        else { return }
+        finish(interrupted: true)
+    }
+
+    @objc private func audioChanged(_ notification: Notification) {
+        if let capture, state == "recording", capture.ownsEngine(notification.object) {
+            finish(interrupted: true)
+        }
+    }
+
+    private func lock() {
+        cover.isHidden = false
+        unlocked = false
+        lastMessage = nil
+        stopPlayback()
+        publish()
+    }
+
+    private func unlock() {
+        guard UIApplication.shared.applicationState == .active, auth == nil else { return }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            lastMessage = "Set a passcode in Settings to unlock visits."
+            publish()
+            return
+        }
+        auth = context
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock tuldMi visits") { [weak self] success, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.auth = nil
+                guard success, UIApplication.shared.applicationState == .active else {
+                    self.lastMessage = "Visits are still locked."
+                    self.publish()
+                    return
+                }
+                do {
+                    if self.vault == nil {
+                        let vault = try VisitVault()
+                        self.visits = try vault.load()
+                        self.vault = vault
+                        self.nextId = self.visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
+                    }
+                    self.unlocked = true
+                    self.cover.isHidden = true
+                    self.lastMessage = nil
+                    self.expire()
+                    self.kick()
+                } catch {
+                    self.lastMessage = "Can’t open encrypted visits. Check storage and try unlocking again."
+                }
+                self.publish()
+            }
+        }
+    }
+
+    private func publish() {
+        guard pageLoaded else { return }
+        var value: [String: Any] = ["locked": !allowed, "message": lastMessage as Any? ?? NSNull()]
+        if allowed {
+            let rows = visits.map { visit -> [String: Any] in
+                let clips = visit.segments.map { segment -> [String: Any] in
+                    let running = processingClip == segment.id
+                    return [
+                        "id": segment.id, "offsetMs": segment.offsetMs, "durationMs": segment.durationMs,
+                        "status": running ? "processing" : segment.status, "text": segment.text as Any? ?? NSNull(),
+                    ]
+                }
+                return [
+                    "id": visit.id, "startedAt": visit.startedAt, "endedAt": visit.endedAt as Any? ?? NSNull(),
+                    "interrupted": visit.interrupted, "segments": clips,
+                ]
+            }
+            let model = vault.map { FileManager.default.fileExists(atPath: $0.model.path) } == true
+            value.merge([
+                "platform": "ios", "phoneTransfer": true, "sendingVisit": sending,
+                "model": downloading ? "downloading" : model ? "ready" : "missing",
+                "mic": AVAudioApplication.shared.recordPermission == .granted,
+                "notifications": true, "state": state, "elapsedMs": elapsed,
+                "error": errorMessage as Any? ?? NSNull(), "retentionDays": settingsDays,
+                "playingId": playingId as Any? ?? NSNull(), "visits": rows,
+            ]) { _, latest in latest }
+        }
+        guard let bytes = try? JSONSerialization.data(withJSONObject: value),
+              let json = String(data: bytes, encoding: .utf8) else { return }
+        web.evaluateJavaScript("void window.TuldMi?.setSnapshot(\(json))", completionHandler: nil)
+    }
+
+    func action(_ name: String, id: Int64?) {
+        if name == "ready" {
+            if pageLoaded, !unlocked, UIApplication.shared.applicationState == .active { cover.isHidden = true }
+            return
+        }
+        if name == "unlock" { unlock(); return }
+        guard allowed else { return }
+        lastMessage = nil
+        do {
+            switch name {
+            case "lock": lock()
+            case "start": requestStart()
+            case "pause": pause()
+            case "resume": try resume()
+            case "stop": finish(interrupted: false)
+            case "download": download()
+            case "retry": try retry()
+            case "delete": if let id { try delete(id) }
+            case "retention":
+                if let id, [0, 1, 7, 30].contains(id) {
+                    UserDefaults.standard.set(Int(id), forKey: "retentionDays")
+                    expire()
+                }
+            case "replay": if let id { try replay(id) }
+            case "stopPlayback": stopPlayback()
+            case "copy", "copyPlain": if let id { copy(id, plain: name == "copyPlain") }
+            case "sendDesktop": if let id { scan(id) }
+            default: break
+            }
+        } catch {
+            lastMessage = "This action couldn’t finish. Check microphone access and available storage."
+        }
+        publish()
+    }
+
+    private var elapsed: Int64 {
+        guard let origin else { return 0 }
+        let parts = origin.duration(to: ContinuousClock.now).components
+        return parts.seconds * 1_000 + parts.attoseconds / 1_000_000_000_000_000
+    }
+
+    private func requestStart() {
+        guard state == "idle" else { return }
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self, self.unlocked else { return }
+                if granted {
+                    if self.allowed { self.start() }
+                    else { self.pendingStart = true }
+                } else { self.lastMessage = "Allow microphone access in Settings." }
+                self.publish()
+            }
+        }
+    }
+
+    private func allocateId() -> Int64 { nextId += 1; return nextId }
+
+    private func start() {
+        guard state == "idle", let vault else { return }
+        stopPlayback()
+        errorMessage = nil
+        let visit = PhoneVisit(
+            id: allocateId(), transferId: UUID(), startedAt: Int64(Date.now.timeIntervalSince1970 * 1_000)
+        )
+        do {
+            try vault.save(visit)
+            visits.append(visit)
+            activeId = visit.id
+            origin = ContinuousClock.now
+            state = "paused"
+            try resume()
+        } catch {
+            finish(interrupted: true)
+            lastMessage = "Couldn’t start recording. Check microphone access and available storage."
+        }
+    }
+
+    private func resume() throws {
+        guard state == "paused", let id = activeId,
+              let vad = Bundle.main.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin")
+        else { throw VisitFailure.unavailable }
+        let base = elapsed
+        let capture = try SpeechCapture(vad: vad) { [weak self] clips in
+            DispatchQueue.main.async {
+                self?.record(clips, visitId: id, base: base)
+            }
+        } onFailure: { [weak self] in
+            DispatchQueue.main.async { self?.finish(interrupted: true) }
+        }
+        try capture.start()
+        self.capture = capture
+        state = "recording"
+    }
+
+    private func record(_ clips: [(Int64, Int64, Data)], visitId: Int64, base: Int64) {
+        guard let vault, let index = visits.firstIndex(where: { $0.id == visitId && $0.endedAt == nil }) else { return }
+        do {
+            for (offset, duration, opus) in clips {
+                let clip = PhoneSegment(id: allocateId(), offsetMs: base + offset, durationMs: duration)
+                visits[index] = try vault.append(clip, opus: opus, visit: visits[index])
+            }
+            kick()
+        } catch {
+            errorMessage = "Storage couldn’t save the latest audio."
+            finish(interrupted: true)
+        }
+    }
+
+    private func pause() {
+        guard state == "recording", let capture else { return }
+        state = "stopping"
+        capture.stop { [weak self] in
+            guard let self else { return }
+            self.capture = nil
+            self.state = "paused"
+            self.publish()
+        }
+    }
+
+    private func finish(interrupted: Bool) {
+        guard state == "recording" || state == "paused", let id = activeId else { return }
+        let endOffset = elapsed
+        state = "stopping"
+        let complete = { [weak self] in
+            guard let self else { return }
+            if let index = self.visits.firstIndex(where: { $0.id == id }) {
+                self.visits[index].endedAt = max(self.visits[index].savedThrough, self.visits[index].startedAt + endOffset)
+                self.visits[index].interrupted = interrupted
+                do { try self.vault?.save(self.visits[index]) }
+                catch { self.errorMessage = "The final visit state couldn’t be saved." }
+            }
+            self.capture = nil
+            self.activeId = nil
+            self.origin = nil
+            self.state = "idle"
+            self.kick()
+            self.publish()
+        }
+        if let capture { capture.stop(after: complete) }
+        else { complete() }
+    }
+
+    private func expire() {
+        guard let vault, settingsDays != 0 else { return }
+        let cutoff = Int64(Date.now.timeIntervalSince1970 * 1_000) - Int64(settingsDays) * 86_400_000
+        visits.removeAll { visit in
+            guard let end = visit.endedAt, end < cutoff, visit.segments.allSatisfy({ $0.status == "done" })
+            else { return false }
+            do { try vault.remove(visit); return true }
+            catch { return false }
+        }
+    }
+
+    private func delete(_ id: Int64) throws {
+        guard let vault, let index = visits.firstIndex(where: { $0.id == id && $0.endedAt != nil })
+        else { throw VisitFailure.invalid }
+        stopPlayback()
+        try vault.remove(visits[index])
+        visits.remove(at: index)
+    }
+
+    private func retry() throws {
+        guard let vault else { return }
+        for index in visits.indices where visits[index].segments.contains(where: { $0.status == "failed" }) {
+            var visit = visits[index]
+            for clip in visit.segments.indices where visit.segments[clip].status == "failed" {
+                visit.segments[clip].status = "queued"
+            }
+            try vault.save(visit)
+            visits[index] = visit
+        }
+        kick()
+    }
+
+    private var processingClip: Int64?
+    private var speechModel: OpaquePointer?
+
+    private func kick() {
+        guard !processing, let vault, FileManager.default.fileExists(atPath: vault.model.path),
+              let visit = visits.first(where: { $0.segments.contains(where: { $0.status == "queued" }) }),
+              let clip = visit.segments.first(where: { $0.status == "queued" }) else { return }
+        processing = true
+        processingClip = clip.id
+        worker.async { [self] in
+            var text: String?
+            if let opus = try? vault.audio(clip, visit: visit) {
+                if speechModel == nil { speechModel = vault.model.path.withCString { tuldmi_speech_open($0) } }
+                if let speechModel {
+                    let output = NativeOutput()
+                    if opus.withUnsafeBytes({ bytes in
+                        tuldmi_speech_transcribe(speechModel, bytes.bindMemory(to: UInt8.self).baseAddress,
+                                                 bytes.count, output.context, NativeOutput.writeText)
+                    }) { text = output.text }
+                }
+            }
+            let result = text
+            DispatchQueue.main.async { self.complete(visitId: visit.id, clipId: clip.id, text: result) }
+        }
+    }
+
+    private func complete(visitId: Int64, clipId: Int64, text: String?) {
+        processing = false
+        processingClip = nil
+        if let index = visits.firstIndex(where: { $0.id == visitId }),
+           let clipIndex = visits[index].segments.firstIndex(where: { $0.id == clipId }) {
+            var visit = visits[index]
+            visit.segments[clipIndex].status = text == nil ? "failed" : "done"
+            visit.segments[clipIndex].text = text
+            do { try vault?.save(visit); visits[index] = visit }
+            catch {
+                errorMessage = "Couldn’t save local transcription. Reopen tuldMi to resume the queue."
+                publish()
+                return
+            }
+        }
+        expire()
+        kick()
+        publish()
+    }
+
+    private func download() {
+        guard let vault, !downloading,
+              let url = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin")
+        else { return }
+        downloading = true
+        let session = URLSession(configuration: .ephemeral)
+        session.downloadTask(with: url) { [weak self] file, response, _ in
+            defer { session.finishTasksAndInvalidate() }
+            var installed = false
+            if let file, let response = response as? HTTPURLResponse, response.statusCode == 200 {
+                do {
+                    let input = try FileHandle(forReadingFrom: file)
+                    defer { try? input.close() }
+                    var hash = SHA256()
+                    var bytes = 0
+                    while let chunk = try input.read(upToCount: 65_536), !chunk.isEmpty {
+                        bytes += chunk.count
+                        guard bytes <= 77_704_715 else { throw VisitFailure.invalid }
+                        hash.update(data: chunk)
+                    }
+                    let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+                    guard bytes == 77_704_715,
+                          digest == "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+                    else { throw VisitFailure.invalid }
+                    try FileManager.default.moveItem(at: file, to: vault.model)
+                    installed = true
+                } catch {}
+            }
+            let result = installed
+            DispatchQueue.main.async {
+                self?.downloading = false
+                self?.lastMessage = result ? nil : "Couldn’t install the verified model. Check storage and try again."
+                self?.kick()
+                self?.publish()
+            }
+        }.resume()
+    }
+
+    private func replay(_ id: Int64) throws {
+        guard state == "idle", let vault,
+              let visit = visits.first(where: { $0.segments.contains(where: { $0.id == id }) }),
+              let clip = visit.segments.first(where: { $0.id == id }),
+              let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
+        else { throw VisitFailure.invalid }
+        stopPlayback()
+        let data = try vault.audio(clip, visit: visit)
+        let output = NativeOutput()
+        let decoded = data.withUnsafeBytes { bytes in
+            tuldmi_decode(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, output.context, NativeOutput.writePCM)
+        }
+        guard decoded, !output.pcm.isEmpty,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(output.pcm.count)),
+              let destination = buffer.floatChannelData?[0] else { throw VisitFailure.invalid }
+        buffer.frameLength = buffer.frameCapacity
+        output.pcm.withUnsafeBufferPointer { pcm in
+            if let source = pcm.baseAddress { destination.update(from: source, count: pcm.count) }
+        }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .spokenAudio)
+        try session.setActive(true)
+        let engine = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        try engine.start()
+        playback = (engine, node)
+        playingId = id
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak node] _ in
+            DispatchQueue.main.async {
+                guard let self, let node, self.playback?.1 === node else { return }
+                self.stopPlayback()
+                self.publish()
+            }
+        }
+        node.play()
+    }
+
+    private func stopPlayback() {
+        guard let (engine, node) = playback else { return }
+        playback = nil
+        playingId = nil
+        node.stop()
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func copy(_ id: Int64, plain: Bool) {
+        guard let visit = visits.first(where: { $0.id == id && $0.endedAt != nil }),
+              visit.segments.allSatisfy({ $0.status == "done" }) else { return }
+        let lines = visit.segments.compactMap { segment -> String? in
+            guard let text = segment.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            if plain { return text }
+            let seconds = segment.offsetMs / 1_000
+            let stamp = String(format: "%02lld:%02lld:%02lld", seconds / 3_600, seconds / 60 % 60, seconds % 60)
+            return "[\(stamp)] Unknown speaker: \(text)"
+        }.joined(separator: "\n")
+        guard !lines.isEmpty else { return }
+        UIPasteboard.general.setItems(
+            [["public.utf8-plain-text": lines]],
+            options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(300)]
+        )
+        lastMessage = "Transcript copied."
+    }
+
+    private func scan(_ id: Int64) {
+        guard state == "idle", !sending, scanning == nil,
+              visits.contains(where: { $0.id == id && $0.endedAt != nil }) else { return }
+        guard DataScannerViewController.isSupported else {
+            lastMessage = "This iPhone doesn’t support scanning desktop pairing codes."
+            return
+        }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self, self.allowed else { return }
+                guard granted, DataScannerViewController.isAvailable else {
+                    self.lastMessage = "Allow camera access to scan the desktop’s pairing code."
+                    self.publish()
+                    return
+                }
+                let camera = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
+                camera.delegate = self
+                camera.modalPresentationStyle = .fullScreen
+                let shell = UINavigationController(rootViewController: camera)
+                shell.modalPresentationStyle = .fullScreen
+                camera.navigationItem.title = "Scan desktop pairing code"
+                camera.navigationItem.leftBarButtonItem = UIBarButtonItem(
+                    barButtonSystemItem: .cancel, target: self, action: #selector(self.cancelScan)
+                )
+                self.scanning = (camera, id)
+                self.present(shell, animated: true) {
+                    do { try camera.startScanning() }
+                    catch {
+                        self.cancelScan()
+                        self.lastMessage = "Couldn’t start the camera."
+                        self.publish()
+                    }
+                }
+            }
+        }
+    }
+
+    @objc private func cancelScan() {
+        scanning?.0.stopScanning()
+        scanning?.0.navigationController?.dismiss(animated: true)
+        scanning = nil
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+        guard allowed, let (scanner, id) = scanning, scanner === dataScanner, let vault,
+              let visit = visits.first(where: { $0.id == id }),
+              let code = addedItems.compactMap({ item -> String? in
+                  if case .barcode(let barcode) = item { return barcode.payloadStringValue }
+                  return nil
+              }).first
+        else { return }
+        cancelScan()
+        sending = true
+        lastMessage = "Sending visit to the desktop…"
+        publish()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let output = NativeOutput()
+            if let body = try? vault.bundle(visit) {
+                _ = code.withCString { qr in
+                    body.withUnsafeBytes { bytes in
+                        tuldmi_send_visit(qr, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
+                                          output.context, NativeOutput.writeText)
+                    }
+                }
+            } else {
+                output.text = "Couldn’t prepare this visit for transfer."
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sending = false
+                if self.allowed { self.lastMessage = output.text }
+                self.publish()
+            }
+        }
+    }
+}
