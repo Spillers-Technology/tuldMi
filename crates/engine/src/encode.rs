@@ -136,6 +136,13 @@ pub fn read_ogg_opus_16k(path: &Path) -> Result<Vec<f32>> {
 
 /// Decode from memory without creating a plaintext temporary file.
 pub fn decode_ogg_opus(input: impl std::io::Read + std::io::Seek) -> Result<Vec<f32>> {
+    decode_ogg_opus_bounded(input, usize::MAX)
+}
+
+pub(crate) fn decode_ogg_opus_bounded(
+    input: impl std::io::Read + std::io::Seek,
+    max_samples: usize,
+) -> Result<Vec<f32>> {
     let mut reader = PacketReader::new(input);
     let head = reader
         .read_packet()
@@ -188,6 +195,9 @@ pub fn decode_ogg_opus(input: impl std::io::Read + std::io::Seek) -> Result<Vec<
             .ok_or_else(|| codec("decoded length overflow"))?;
         let skip = skip_left.min(n);
         skip_left -= skip;
+        if n - skip > max_samples.saturating_sub(decoded.len()) {
+            return Err(codec("Opus clip exceeds the sample limit"));
+        }
         decoded.try_reserve(n - skip).map_err(codec)?;
         decoded.extend_from_slice(&pcm[skip..n]);
         if packet.last_in_page() {

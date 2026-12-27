@@ -6,5 +6,7 @@
 	<string>tuldMi records your side of conversations from the microphone. Speech is kept and transcribed on this Mac only.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>tuldMi records the other side of calls and anything else you hear from this Mac. Speech is kept and transcribed on this Mac only.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>tuldMi receives visits you choose to send from your phone over your local network.</string>
 </dict>
 </plist>

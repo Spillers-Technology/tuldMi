@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::types::*;
@@ -27,7 +27,7 @@ mod vault;
 #[cfg(test)]
 mod tests;
 
-pub const LATEST_SCHEMA: u32 = 3;
+pub const LATEST_SCHEMA: u32 = 4;
 /// Automatic retries for a transcription job before it is marked failed.
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const DEFAULT_SEARCH_LIMIT: u32 = 50;
@@ -173,6 +173,7 @@ impl Store {
             include_str!("migrations/0001_initial.sql"),
             include_str!("migrations/0002_asset_index.sql"),
             include_str!("migrations/0003_segment_speakers.sql"),
+            include_str!("migrations/0004_local_sessions.sql"),
         ];
         for (index, migration) in MIGRATIONS.iter().enumerate() {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -314,14 +315,44 @@ impl Store {
     }
 
     pub(crate) fn insert_event_with_id(&self, id: Uuid, new: &NewEvent) -> Result<SpeechEvent> {
+        let mut connection = self.connection.lock();
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let event = self.insert_event_tx(&tx, id, new)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    pub(crate) fn received_visit(&self, id: Uuid) -> Result<Option<usize>> {
+        Ok(self.connection.lock().query_row(
+            "SELECT (SELECT COUNT(*) FROM audio_events WHERE session_id = s.id)
+             FROM sessions s WHERE id = ?1 AND local_only = 1",
+            [id.to_string()],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub(crate) fn insert_phone_visit(
+        &self, id: Uuid, started_at: i64, ended_at: i64, clips: &[(Uuid, NewEvent)],
+    ) -> Result<Vec<SpeechEvent>> {
+        let mut connection = self.connection.lock();
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO sessions (id, started_at, ended_at, local_only) VALUES (?1, ?2, ?3, 1)",
+            params![id.to_string(), started_at, ended_at],
+        )?;
+        let events = clips.iter().map(|(id, new)| self.insert_event_tx(&tx, *id, new))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(events)
+    }
+
+    fn insert_event_tx(&self, tx: &Transaction<'_>, id: Uuid, new: &NewEvent) -> Result<SpeechEvent> {
         let audio = new
             .audio
             .as_ref()
             .map(|a| paths::relative(&self.data_dir, &a.path))
             .transpose()?;
-        let mut connection = self.connection.lock();
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let speaker = read::default_speaker(&tx, new.source)?;
+        let speaker = read::default_speaker(tx, new.source)?;
         let created_at = now_ms();
         let asset_id = if let (Some(asset), Some(path)) = (&new.audio, audio) {
             let asset_id = Uuid::now_v7();
@@ -355,9 +386,7 @@ impl Store {
              VALUES (?1, 'queued', ?2, ?2)",
             params![id.to_string(), created_at],
         )?;
-        let event = read::required_event(&tx, &self.data_dir, id)?;
-        tx.commit()?;
-        Ok(event)
+        read::required_event(tx, &self.data_dir, id)
     }
 
     /// The event only if it started at or after `from` and comes from one of `sources` (empty =
@@ -1072,7 +1101,8 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM transcription_jobs j
              JOIN audio_events e ON e.id = j.event_id
              JOIN audio_assets a ON a.id = e.asset_id
-             WHERE j.event_id = ?1 AND j.state = 'running' AND j.attempts = ?2
+             JOIN sessions s ON s.id = e.session_id
+             WHERE s.local_only = 0 AND j.event_id = ?1 AND j.state = 'running' AND j.attempts = ?2
                AND a.rel_path IS NOT NULL AND a.expired_at IS NULL)",
             params![job.event_id.to_string(), job.attempts],
             |row| row.get(0),
@@ -1081,14 +1111,20 @@ impl Store {
 
     /// Claim the oldest queued job: job -> running (attempts += 1), event -> transcribing.
     pub fn next_job(&self) -> Result<Option<Job>> {
+        self.next_job_for_backend(false)
+    }
+
+    pub(crate) fn next_job_for_backend(&self, remote: bool) -> Result<Option<Job>> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let next = tx
             .query_row(
                 "SELECT j.event_id, j.attempts, e.source, e.started_at, e.ended_at, e.transcribe_anyway
                  FROM transcription_jobs j JOIN audio_events e ON e.id = j.event_id
-                 WHERE j.state = 'queued' ORDER BY j.enqueued_at, j.event_id LIMIT 1",
-                [],
+                 JOIN sessions s ON s.id = e.session_id
+                 WHERE j.state = 'queued' AND (?1 = 0 OR s.local_only = 0)
+                 ORDER BY j.enqueued_at, j.event_id LIMIT 1",
+                [remote],
                 |row| {
                     Ok((
                         read::uuid(row, 0)?,

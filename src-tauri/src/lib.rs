@@ -3,6 +3,7 @@
 
 mod commands;
 mod events;
+mod phone_link;
 #[cfg(not(target_os = "linux"))]
 mod icons;
 #[cfg(not(target_os = "linux"))]
@@ -29,6 +30,7 @@ pub const SOUND_LABELS: &str = "audioset-labels.csv";
 pub struct AppState {
     pub engine: Arc<Engine>,
     pub data_dir: PathBuf,
+    phone_link: tokio::sync::Mutex<Option<tuldmi_phone_link::Receiver>>,
     /// Keeps the non-blocking log writer alive for the process lifetime.
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
 }
@@ -90,6 +92,9 @@ pub fn run() {
         .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            phone_link::start_phone_link,
+            phone_link::phone_link_status,
+            phone_link::cancel_phone_link,
             commands::set_paused,
             commands::set_monitoring,
             commands::list_devices,
@@ -301,6 +306,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     app.manage(AppState {
         engine: engine.clone(),
         data_dir,
+        phone_link: tokio::sync::Mutex::new(None),
         _log_guard: guard,
     });
 

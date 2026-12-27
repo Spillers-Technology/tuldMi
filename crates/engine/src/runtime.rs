@@ -1081,7 +1081,7 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
             }
             let next = {
                 let _gate = shared.persist_gate.lock();
-                shared.store.next_job()
+                shared.store.next_job_for_backend(settings.remote_transcription.is_some())
             };
             let job = match next {
                 Ok(Some(job)) => job,

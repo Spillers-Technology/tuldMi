@@ -1,0 +1,49 @@
+name: Mobile parity
+on:
+  push:
+    branches: [feat/ios-phone-link]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mobile-parity-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run android:test
+      - name: Pairing and secure transport
+        run: cargo test -p tuldmi-phone-link
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-parity-lock
+          path: Cargo.lock
+          retention-days: 2
+      - name: Desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev libclang-dev llvm gnome-keyring dbus-daemon
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+      - name: Persistent encrypted phone import
+        shell: dbus-run-session -- bash -e {0}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)"
+          openssl rand -hex 32 | tr -d '\n' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+          cargo test -p tuldmi-engine --no-default-features --test engine imported_phone_visit
+      - run: cargo check -p tuldmi --no-default-features

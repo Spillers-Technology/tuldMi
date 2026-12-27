@@ -21,6 +21,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tuldmi-engine.workspace = true
+tuldmi-phone-link = { path = "../crates/phone-link" }
+tokio = { version = "1", features = ["sync"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

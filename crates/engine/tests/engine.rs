@@ -415,3 +415,50 @@ fn missing_device_notices_once_not_every_retry() {
     assert_ne!(st.state, CaptureState::Recording, "nothing is being captured, so the status must not say Recording");
     engine.shutdown();
 }
+
+#[test]
+fn imported_phone_visit_survives_restart_and_retries_without_duplicate_clips() {
+    use tuldmi_engine::encode::encode_ogg_opus;
+    use uuid::Uuid;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let start_engine = || Engine::start_with_provider(
+        config(dir.path()),
+        Arc::new(Collect::default()),
+        Arc::new(FakeProvider::new()),
+    ).unwrap();
+    let engine = start_engine();
+    let id = Uuid::new_v4();
+    let start = 1_780_000_000_000;
+    let samples = fixture();
+    let duration_ms = (samples.len() / 16) as i64;
+    let mut opus = Vec::new();
+    encode_ogg_opus(&mut opus, &samples).unwrap();
+    let make_clip = || PhoneClip { offset_ms: 1_250, duration_ms, opus: Zeroizing::new(opus.clone()) };
+    let end = start + 1_250 + duration_ms;
+
+    let mut invalid = make_clip();
+    invalid.opus = Zeroizing::new(vec![0]);
+    assert!(engine.import_phone_visit(id, start, end, vec![make_clip(), invalid]).is_err());
+    assert!(engine.list_events(None, 10).unwrap().is_empty());
+
+    let receipt = engine.import_phone_visit(id, start, end, vec![make_clip()]).unwrap();
+    assert_eq!(receipt.clips, 1);
+    assert!(!receipt.already_received);
+    let event = engine.list_events(None, 10).unwrap().pop().unwrap();
+    assert_eq!(event.started_at, start + 1_250);
+    assert_eq!(event.ended_at, end);
+    let audio = event.audio.unwrap();
+    assert!(!std::fs::read(&audio.path).unwrap().starts_with(b"OggS"));
+    assert_eq!(engine.playback_audio(event.id).unwrap(), opus);
+    engine.shutdown();
+    drop(engine);
+
+    let reopened = start_engine();
+    let receipt = reopened.import_phone_visit(id, start, end, vec![make_clip()]).unwrap();
+    assert!(receipt.already_received);
+    assert_eq!(reopened.list_events(None, 10).unwrap().len(), 1);
+    assert_eq!(reopened.playback_audio(event.id).unwrap(), opus);
+    reopened.shutdown();
+}
