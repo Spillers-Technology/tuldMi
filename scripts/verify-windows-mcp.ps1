@@ -81,7 +81,11 @@ try {
         Start-Sleep -Milliseconds 400
         $desktop.Refresh()
         if ($desktop.HasExited) { throw "Desktop exited with $($desktop.ExitCode)" }
-        $ready = Select-String -Path "$library\logs\tuldmi.log*" -SimpleMatch 'tuldMi ready' -Quiet -ErrorAction SilentlyContinue
+        $ready = $false
+        if (Test-Path -LiteralPath "$library\logs") {
+            $ready = Get-ChildItem -LiteralPath "$library\logs" -File -Filter 'tuldmi.log*' |
+                Select-String -SimpleMatch 'tuldMi ready' -Quiet
+        }
     } until (($ready -and $desktop.MainWindowHandle -ne [IntPtr]::Zero) -or [DateTime]::UtcNow -gt $deadline)
     if (-not $ready -or -not $desktop.CloseMainWindow()) { throw 'Desktop did not initialize a window' }
     # Closing the window hides it in the tray. A second desktop launch would reopen it.
