@@ -1,7 +1,11 @@
-name: Windows shared library preview
+name: Windows installer and signing
 on:
   workflow_dispatch:
     inputs:
+      cpu_only:
+        description: Build the CPU installer for machines without the Vulkan loader
+        type: boolean
+        default: false
       sign:
         description: Sign with Azure Artifact Signing on an approved release ref
         type: boolean
@@ -11,6 +15,8 @@ on:
     paths: [.github/workflows/windows-library-preview.yml]
 permissions:
   contents: read
+env:
+  WINDOWS_VARIANT: ${{ inputs.cpu_only && 'cpu' || 'vulkan' }}
 jobs:
   build:
     runs-on: windows-2022
@@ -33,6 +39,7 @@ jobs:
         with:
           toolchain: stable
       - name: Install Vulkan SDK
+        if: ${{ !inputs.cpu_only }}
         # Match run 49477411082. SDK 1.4.370 left ggml set_rows_*_rte
         # symbols unresolved with whisper-rs-sys 0.15.0.
         run: choco install vulkan-sdk --version=1.4.363.1 -y --no-progress
@@ -68,12 +75,29 @@ jobs:
           CARGO_TARGET_DIR: C:/tm-build
           CMAKE_GENERATOR: Ninja
         run: |
-          $sdk = Get-Item C:/VulkanSDK/1.4.363.1 -ErrorAction Stop
-          $env:VULKAN_SDK = $sdk.FullName
-          $env:PATH = "$(Join-Path $env:VULKAN_SDK 'Bin');$env:PATH"
+          $cargoArgs = @()
+          if ($env:WINDOWS_VARIANT -eq 'cpu') {
+            $cargoArgs = @('--', '--no-default-features')
+          } else {
+            $sdk = Get-Item C:/VulkanSDK/1.4.363.1 -ErrorAction Stop
+            $env:VULKAN_SDK = $sdk.FullName
+            $env:PATH = "$(Join-Path $env:VULKAN_SDK 'Bin');$env:PATH"
+          }
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./node_modules/.bin/tauri.cmd build --no-bundle --config src-tauri/tauri.bundle.conf.json
+          ./node_modules/.bin/tauri.cmd build --no-bundle --config src-tauri/tauri.bundle.conf.json @cargoArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the Windows loader dependency for this variant
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'Missing MSVC dumpbin' }
+          $deps = & $dumpbin /NOLOGO /DEPENDENTS C:/tm-build/release/tuldmi.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read PE imports' }
+          $hasVulkan = [bool]($deps -match '^\s*vulkan-1\.dll\s*$')
+          if ($hasVulkan -ne ($env:WINDOWS_VARIANT -eq 'vulkan')) { throw 'Unexpected Vulkan loader dependency' }
+          Write-Host "Verified $env:WINDOWS_VARIANT executable. Imports Vulkan loader = $hasVulkan"
       - name: Stage unsigned executables
         shell: pwsh
         run: |
@@ -116,19 +140,19 @@ jobs:
           }
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/release.ps1 -BundleOnly -TargetDir C:/tm-build
+          ./scripts/release.ps1 -BundleOnly -CpuOnly:($env:WINDOWS_VARIANT -eq 'cpu') -TargetDir C:/tm-build
       - name: Verify unsigned x64 preview installation
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $installer = "C:/tm-build/release/bundle/nsis/tuldMi_${version}_x64-vulkan-setup.exe"
+          $installer = "C:/tm-build/release/bundle/nsis/tuldMi_${version}_x64-${env:WINDOWS_VARIANT}-setup.exe"
           ./scripts/verify-windows-release.ps1 -Installer $installer -Install -Unsigned
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !inputs.sign }}
         with:
-          name: tuldMi-Windows-x64-Vulkan-preview
+          name: tuldMi-Windows-x64-${{ inputs.cpu_only && 'CPU' || 'Vulkan' }}-preview
           path: |
-            C:/tm-build/release/bundle/nsis/*-vulkan-setup.exe*
+            C:/tm-build/release/bundle/nsis/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
             C:/tm-build/release/tuldmi.exe
           if-no-files-found: error
 
@@ -205,12 +229,12 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($subject) -or $subject -match '[\r\n]') {
               throw 'Configure the expected certificate subject as a single line.'
           }
-          ./scripts/release.ps1 -BundleOnly -Sign -TargetDir C:/tm-build
+          ./scripts/release.ps1 -BundleOnly -CpuOnly:($env:WINDOWS_VARIANT -eq 'cpu') -Sign -TargetDir C:/tm-build
           "expected-subject=$subject" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-signed-verification-input
-          path: C:/tm-build/release/bundle/nsis/*-vulkan-setup.exe*
+          path: C:/tm-build/release/bundle/nsis/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
           retention-days: 1
           if-no-files-found: error
 
@@ -231,10 +255,15 @@ jobs:
           TULDMI_SIGN_EXPECTED_SUBJECT: ${{ needs.sign.outputs.expected-subject }}
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $installer = Join-Path $env:RUNNER_TEMP "signed-windows/tuldMi_${version}_x64-vulkan-setup.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "signed-windows/tuldMi_${version}_x64-${env:WINDOWS_VARIANT}-setup.exe"
           ./scripts/verify-windows-release.ps1 -Installer $installer -Install
+          if ($env:WINDOWS_VARIANT -eq 'cpu') {
+            $app = Join-Path $env:LOCALAPPDATA 'tuldMi/tuldmi.exe'
+            $probe = Start-Process -FilePath $app -ArgumentList '--pause' -PassThru
+            if (-not $probe.WaitForExit(30000) -or $probe.ExitCode -ne 3) { throw 'CPU application launch check failed' }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tuldMi-Windows-x64-Vulkan-signed
-          path: ${{ runner.temp }}/signed-windows/*-vulkan-setup.exe*
+          name: tuldMi-Windows-x64-${{ inputs.cpu_only && 'CPU' || 'Vulkan' }}-signed
+          path: ${{ runner.temp }}/signed-windows/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
           if-no-files-found: error
