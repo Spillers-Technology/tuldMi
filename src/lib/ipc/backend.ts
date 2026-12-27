@@ -70,7 +70,7 @@ export interface Backend {
   deleteModel(modelId: string): Promise<void>;
   storageStats(): Promise<StorageStats>;
   openDataDir(): Promise<void>;
-  /** The installed tuldmi-mcp executable, or null when this build doesn't include it. */
+  /** The desktop executable for the mcp command, or null in a browser. */
   mcpServerPath(): Promise<string | null>;
   /** The two models speaker separation needs (download with downloadModel). */
   speakerModels(): Promise<ModelInfo[]>;

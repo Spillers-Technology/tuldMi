@@ -5,7 +5,7 @@ Verify Authenticode files or check a packaged release on a fresh Windows runner.
 .DESCRIPTION
 -Install executes the installer and helper binaries. Run it on a disposable runner
 without signing credentials. NSIS and its uninstaller may be 32-bit even though
-the application and both helpers must be x64.
+the application and speaker worker must be x64.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Files')]
 param(
@@ -75,11 +75,11 @@ if (Test-Path -LiteralPath $directory) { throw 'Use a clean Windows account with
 $process = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
 if ($process.ExitCode -ne 0) { throw "Installer exited $($process.ExitCode)" }
 Assert-WindowsBinary (Join-Path $directory 'uninstall.exe') $false
-foreach ($binary in @('tuldmi.exe', 'tuldmi-mcp.exe', 'tuldmi-speakers.exe')) {
+foreach ($binary in @('tuldmi.exe', 'tuldmi-speakers.exe')) {
     Assert-WindowsBinary (Join-Path $directory $binary) $true
 }
 $version = (Get-Content -LiteralPath "$PSScriptRoot/../package.json" -Raw | ConvertFrom-Json).version
-foreach ($helper in @('tuldmi-mcp', 'tuldmi-speakers')) {
-    $actual = & (Join-Path $directory "$helper.exe") --version
-    if ($LASTEXITCODE -ne 0 -or $actual -ne "$helper $version") { throw "$helper version check failed" }
-}
+$actual = & (Join-Path $directory 'tuldmi-speakers.exe') --version
+if ($LASTEXITCODE -ne 0 -or $actual -ne "tuldmi-speakers $version") { throw 'Speaker worker version check failed' }
+if (Test-Path -LiteralPath (Join-Path $directory 'tuldmi-mcp.exe')) { throw 'Obsolete MCP helper installed' }
+& "$PSScriptRoot/verify-windows-mcp.ps1" -Executable (Join-Path $directory 'tuldmi.exe') -Version $version

@@ -441,9 +441,10 @@ function useMcpServerPath() {
   return path;
 }
 
-/** A shell argument, quoted when it needs it. */
+// Emit a single literal argument in PowerShell on Windows and POSIX shells elsewhere.
 function quoted(path: string) {
-  return /[\s"'$`&()]/.test(path) ? `"${path.replace(/"/g, '\\"')}"` : path;
+  const apostrophe = /^(?:[A-Za-z]:\\|\\\\)/.test(path) ? "''" : "'\\''";
+  return "'" + path.replaceAll("'", apostrophe) + "'";
 }
 
 function AssistantsGroup() {
@@ -455,7 +456,7 @@ function AssistantsGroup() {
   if (!settings) return null;
   const mcp: McpSettings = { ...DEFAULT_MCP, ...settings.mcp };
   const set = (p: Partial<McpSettings>) => save({ mcp: { ...mcp, ...p } });
-  const command = path ? `claude mcp add tuldmi -- ${quoted(path)}` : null;
+  const command = path ? `claude mcp add tuldmi -- ${quoted(path)} mcp` : null;
   const copy = async () => {
     if (!command) return;
     try {
@@ -501,17 +502,17 @@ function AssistantsGroup() {
               <>
                 <span className="mt-1.5 block select-all break-all rounded-md bg-sunken px-2.5 py-1.5 font-mono text-[12px] text-text">{command}</span>
                 <span className="mt-1.5 block">
-                  For Claude Code. Other clients run the same program; see the{" "}
-                  <a className="font-medium text-accent-text hover:underline" href="https://spilloid.github.io/tuldMi/mcp.html" target="_blank" rel="noreferrer">
+                  For Claude Code. In other clients, use the app path as the command and <code>mcp</code> as its first argument. See the{" "}
+                  <a className="font-medium text-accent-text hover:underline" href="https://spillerstech.us/tuldMi/mcp.html" target="_blank" rel="noreferrer">
                     setup guide
                   </a>
                   .
                 </span>
               </>
             ) : path === null ? (
-              "This build doesn't include tuldmi-mcp (it ships with the installer and the Mac app)."
+              "Open the desktop app to copy its MCP command."
             ) : (
-              "Looking for tuldmi-mcp…"
+              "Finding the application path…"
             )
           }
         >

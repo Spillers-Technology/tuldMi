@@ -39,9 +39,7 @@ try {
         }
         $env:PATH = "$(Join-Path $env:VULKAN_SDK 'Bin');$env:PATH"
     }
-    $sidecars = foreach ($name in 'tuldmi-mcp', 'tuldmi-speakers') {
-        Join-Path $repo "src-tauri\binaries\$name-x86_64-pc-windows-msvc.exe"
-    }
+    $sidecars = @(Join-Path $repo 'src-tauri\binaries\tuldmi-speakers-x86_64-pc-windows-msvc.exe')
     if ($BundleOnly) {
         # Build and execute app code on unprivileged runners. Here the locked
         # Tauri CLI is already installed with npm ci --ignore-scripts.

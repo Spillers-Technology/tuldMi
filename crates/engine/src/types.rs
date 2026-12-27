@@ -380,7 +380,7 @@ pub struct Settings {
     /// Tauri accelerator string.
     pub pause_shortcut: String,
     pub theme: Theme,
-    /// What AI assistants may read through `tuldmi-mcp`. Off by default.
+    /// What AI assistants may read through `tuldmi mcp`. Off by default.
     pub mcp: McpSettings,
     /// Separate remote speakers (needs the two speaker models). Off by default.
     pub speakers_enabled: bool,
@@ -389,7 +389,7 @@ pub struct Settings {
     pub music_rejection: bool,
 }
 
-/// The ceiling on `tuldmi-mcp` (docs/design/mcp.md), re-read by it on every request.
+/// The ceiling on `tuldmi mcp` (docs/design/mcp.md), re-read by it on every request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpSettings {
