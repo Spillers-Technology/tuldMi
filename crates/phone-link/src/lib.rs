@@ -78,13 +78,13 @@ impl Receiver {
         let (acceptor, ca_certificate) = tls(ip).map_err(|_| "Couldn’t start secure pairing.")?;
         let mut secret = Zeroizing::new([0u8; 32]);
         SystemRandom::new().fill(&mut *secret).map_err(|_| "Couldn’t generate a pairing code.")?;
-        let token = Zeroizing::new(general_purpose::URL_SAFE_NO_PAD.encode(&*secret));
+        let token = Zeroizing::new(general_purpose::URL_SAFE_NO_PAD.encode(secret.as_slice()));
         let offer = Offer { version: 1, mixed_visits: true, host: ip, port, token: token.to_string(), ca_certificate };
         let json = Zeroizing::new(serde_json::to_vec(&offer).map_err(|e| e.to_string())?);
         let code = QrCode::with_error_correction_level(&*json, EcLevel::M).map_err(|e| e.to_string())?;
         let svg = code.render::<svg::Color>().min_dimensions(400, 400).build();
         let inner = Arc::new(Inner {
-            authorization: Zeroizing::new(format!("Bearer {}", &*token).into_bytes()),
+            authorization: Zeroizing::new(format!("Bearer {}", token.as_str()).into_bytes()),
             status: Mutex::new(Status::Waiting),
             expires: Instant::now() + PAIRING_TIME,
             import: Arc::new(import),
