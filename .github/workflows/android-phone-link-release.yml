@@ -17,7 +17,6 @@ jobs:
       TULDMI_ANDROID_TARGET: aarch64
       RUSTUP_TOOLCHAIN: 1.101.0
       CARGO_BUILD_JOBS: 3
-      TULDMI_ANDROID_DEVICE_TEST: ${{ github.ref == 'refs/heads/feat/mobile-visit-upgrades' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,13 +37,12 @@ jobs:
           npm ci --no-audit --no-fund
       - run: npm run android:apk
       - name: Verify the unsigned release
-        if: env.TULDMI_ANDROID_DEVICE_TEST == '0'
         run: |
           shopt -s nullglob
           packages=(mobile/src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk)
           test "${#packages[@]}" = 1
           mkdir output
-          cp "${packages[0]}" output/tuldMi-Phone-Link-0.3.0-android-arm64-unsigned.apk
+          cp "${packages[0]}" output/tuldMi-0.4.0-android-arm64-unsigned.apk
           tools="$ANDROID_HOME/build-tools/37.0.0"
           if "$tools/apksigner" verify output/*.apk >/dev/null 2>&1; then
             echo "Expected unsigned APK from the builder." >&2
@@ -55,33 +53,8 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > revision.txt
           sha256sum *.apk revision.txt > SHA256SUMS
       - uses: actions/upload-artifact@v4
-        if: env.TULDMI_ANDROID_DEVICE_TEST == '0'
         with:
           name: tuldMi-phone-link-android-arm64-unsigned
-          path: output/
-          if-no-files-found: error
-          retention-days: 5
-      - name: Verify the side-by-side test APK
-        if: env.TULDMI_ANDROID_DEVICE_TEST == '1'
-        run: |
-          shopt -s nullglob
-          packages=(mobile/src-tauri/gen/android/app/build/outputs/apk/*/debug/*.apk)
-          test "${#packages[@]}" = 1
-          mkdir output
-          apk=output/tuldMi-Mic-Check-android-arm64.apk
-          cp "${packages[0]}" "$apk"
-          tools="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/mic-check-badging"
-          grep -F "package: name='us.spillerstech.tuldmi.micprobe'" "$RUNNER_TEMP/mic-check-badging"
-          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/mic-check-badging"
-          "$tools/apksigner" verify --print-certs "$apk"
-          cd output
-          printf '%s\n' "$GITHUB_SHA" > revision.txt
-          sha256sum *.apk revision.txt > SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        if: env.TULDMI_ANDROID_DEVICE_TEST == '1'
-        with:
-          name: tuldMi-mic-check-android-arm64
           path: output/
           if-no-files-found: error
           retention-days: 5

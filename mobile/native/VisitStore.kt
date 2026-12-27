@@ -11,6 +11,7 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -75,7 +76,7 @@ private class VisitCipher(database: SQLiteDatabase, alias: String, allowCreate: 
 internal data class UpgradeClip(val job: Long, val segment: Long, val model: PhoneModel, val durationMs: Long)
 
 internal class VisitStore(context: Context, private val alias: String = "tuldmi-visits-v1") : SQLiteOpenHelper(
-    context, File(context.noBackupFilesDir, "visits.db").path, null, 2,
+    context, File(context.noBackupFilesDir, "visits.db").path, null, 3,
     // Never let Android's default handler erase an unreadable recording queue.
     { throw SQLiteDatabaseCorruptException("Visit storage unavailable") },
 ) {
@@ -104,7 +105,7 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         db.execSQL("""CREATE TABLE segments(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             visit INTEGER NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
-            status TEXT NOT NULL, detail BLOB NOT NULL, audio BLOB NOT NULL)""")
+            status TEXT NOT NULL, detail BLOB NOT NULL, audio BLOB NOT NULL, stems BLOB)""")
         db.execSQL("CREATE INDEX by_visit ON segments(visit,id)")
         db.execSQL("CREATE INDEX by_status ON segments(status,id)")
         createUpgradeTables(db)
@@ -114,8 +115,9 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2) { "Unsupported visit database" }
-        createUpgradeTables(db)
+        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported visit database" }
+        if (oldVersion == 1) createUpgradeTables(db)
+        db.execSQL("ALTER TABLE segments ADD COLUMN stems BLOB")
     }
 
     private fun createUpgradeTables(db: SQLiteDatabase) {
@@ -179,10 +181,10 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         Triple(id, start, maxOf(savedThrough, row.getLong("last")))
     }
 
-    @Synchronized fun begin(start: Long): Long = transaction {
+    @Synchronized fun begin(start: Long, inputLabels: List<String> = emptyList()): Long = transaction {
         val id = db.insertOrThrow("visits", null, ContentValues().apply { put("header", byteArrayOf()) })
         save(id, JSONObject().put("id", id).put("startedAt", start).put("last", start)
-            .put("endedAt", JSONObject.NULL).put("interrupted", false))
+            .put("endedAt", JSONObject.NULL).put("interrupted", false).put("inputLabels", JSONArray(inputLabels)))
         id
     }
 
@@ -193,7 +195,8 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         save(id, header)
     }
 
-    @Synchronized fun append(visit: Long, offsetMs: Long, durationMs: Long, audio: ByteArray) = transaction {
+    @Synchronized fun append(visit: Long, offsetMs: Long, durationMs: Long, audio: ByteArray,
+                             stems: List<ByteArray> = emptyList()) = transaction {
         val id = db.insertOrThrow("segments", null, ContentValues().apply {
             put("visit", visit)
             put("status", "queued")
@@ -206,6 +209,16 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
             cipher.seal("detail:$visit:$id", detail.toString().toByteArray()),
             cipher.seal("audio:$visit:$id", audio), id,
         ))
+        if (stems.isNotEmpty()) {
+            check(stems.size == 2)
+            val tracks = ByteBuffer.allocate(stems.sumOf { 4 + it.size })
+            for (track in stems) tracks.putInt(track.size).put(track)
+            db.execSQL("UPDATE segments SET stems=? WHERE id=?",
+                arrayOf(cipher.seal("stems:$visit:$id", tracks.array()), id))
+            tracks.array().fill(0)
+            val row = header(visit)
+            if (!row.optBoolean("mixed")) save(visit, row.put("mixed", true))
+        }
     }
 
     @Synchronized fun next(): Long? = transaction {
@@ -356,6 +369,9 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         }
         var encodedBytes = 0
         val clips = JSONArray()
+        val includeText = header.optBoolean("mixed") && segments(visit).all {
+            it.getString("status") == "done" && it.optString("text").toByteArray().size <= 16_384
+        }
         db.rawQuery("SELECT id,detail,audio FROM segments WHERE visit=? ORDER BY id",
             arrayOf(visit.toString())).use {
             while (it.moveToNext()) {
@@ -363,20 +379,21 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
                 val detail = unpack("detail:$visit:$row", it.getBlob(1))
                 val opus = cipher.open("audio:$visit:$row", it.getBlob(2))
                 try {
-                    encodedBytes += ((opus.size + 2) / 3) * 4
+                    val text = if (includeText) detail.optString("text", "") else null
+                    encodedBytes += ((opus.size + 2) / 3) * 4 + (text?.toByteArray()?.size ?: 0)
                     check(encodedBytes + clips.length() * 96 + 256 <= 24 * 1024 * 1024) {
                         "This visit is too large to send."
                     }
                     clips.put(JSONObject().put("offsetMs", detail.getLong("offsetMs"))
                         .put("durationMs", detail.getLong("durationMs"))
-                        .put("opus", Base64.encodeToString(opus, Base64.NO_WRAP)))
+                        .put("opus", Base64.encodeToString(opus, Base64.NO_WRAP)).put("transcript", text))
                 } finally {
                     opus.fill(0)
                 }
             }
         }
         check(clips.length() > 0) { "This visit has no speech clips to send." }
-        JSONObject().put("version", 1).put("id", id).put("startedAtMs", header.getLong("startedAt"))
+        JSONObject().put("version", if (header.optBoolean("mixed")) 2 else 1).put("id", id).put("startedAtMs", header.getLong("startedAt"))
             .put("endedAtMs", header.getLong("endedAt")).put("clips", clips).toString()
     }
 
@@ -386,6 +403,11 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         check(rows.all { it.getString("status") == "done" })
         return visitTranscript(rows.map { it.getLong("offsetMs") to it.getString("text") }, plain)
             .also { check(it.isNotBlank()) }
+    }
+
+    @Synchronized fun playbackClips(visit: Long): List<Long> {
+        check(!header(visit).isNull("endedAt"))
+        return segments(visit).map { it.getLong("id") }
     }
 
     @Synchronized fun delete(visit: Long) {

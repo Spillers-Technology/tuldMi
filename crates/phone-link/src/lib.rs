@@ -59,6 +59,8 @@ struct Inner {
 #[serde(rename_all = "camelCase")]
 struct Offer {
     version: u8,
+    #[serde(default)]
+    mixed_visits: bool,
     host: Ipv4Addr,
     port: u16,
     token: String,
@@ -77,7 +79,7 @@ impl Receiver {
         let mut secret = Zeroizing::new([0u8; 32]);
         SystemRandom::new().fill(&mut *secret).map_err(|_| "Couldn’t generate a pairing code.")?;
         let token = Zeroizing::new(general_purpose::URL_SAFE_NO_PAD.encode(&*secret));
-        let offer = Offer { version: 1, host: ip, port, token: token.to_string(), ca_certificate };
+        let offer = Offer { version: 1, mixed_visits: true, host: ip, port, token: token.to_string(), ca_certificate };
         let json = Zeroizing::new(serde_json::to_vec(&offer).map_err(|e| e.to_string())?);
         let code = QrCode::with_error_correction_level(&*json, EcLevel::M).map_err(|e| e.to_string())?;
         let svg = code.render::<svg::Color>().min_dimensions(400, 400).build();
@@ -245,6 +247,9 @@ pub async fn send(qr: &str, visit: &Visit) -> Result<Receipt, String> {
     {
         return Err("Scan a current code from tuldMi on your desktop.".into());
     }
+    if visit.is_mixed() && !offer.mixed_visits {
+        return Err("Update tuldMi on the receiving desktop to import a two-microphone visit.".into());
+    }
     send_offer(offer.host, offer.port, &token, &offer.ca_certificate, visit).await
 }
 
@@ -345,7 +350,7 @@ mod tests {
         });
         let (_stop, stopped) = oneshot::channel();
         let server = tokio::spawn(serve(listener, acceptor, inner.clone(), stopped));
-        let offer = Offer { version: 1, host: advertised, port, token, ca_certificate };
+        let offer = Offer { version: 1, mixed_visits: true, host: advertised, port, token, ca_certificate };
         let path = PathBuf::from(std::env::var_os("TULDMI_LAB_OFFER").expect("set lab offer path"));
         let temporary = path.with_extension("part");
         std::fs::write(&temporary, serde_json::to_vec(&offer).unwrap()).unwrap();
@@ -390,6 +395,7 @@ mod tests {
                 offset_ms: 420,
                 duration_ms: 1_000,
                 opus: Zeroizing::new(b"synthetic clip".to_vec()),
+                transcript: None,
             }],
         };
         assert!(send_offer(host, port, token, &another_ca, &visit).await.is_err());

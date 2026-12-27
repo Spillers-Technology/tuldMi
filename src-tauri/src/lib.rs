@@ -95,6 +95,8 @@ pub fn run() {
             phone_link::start_phone_link,
             phone_link::phone_link_status,
             phone_link::cancel_phone_link,
+            phone_link::previous_phone_library_available,
+            phone_link::import_previous_phone_library,
             commands::set_paused,
             commands::set_monitoring,
             commands::list_devices,

@@ -8,6 +8,7 @@ struct PhoneSegment: Codable {
     let durationMs: Int64
     var status = "queued"
     var text: String?
+    var hasStems: Bool?
 }
 
 struct PhoneVisit: Codable {
@@ -19,6 +20,8 @@ struct PhoneVisit: Codable {
     var segments: [PhoneSegment] = []
     var transcriptModel: PhoneModel?
     var upgrade: TranscriptUpgrade?
+    var mixed: Bool?
+    var inputLabels: [String]?
 
     var savedThrough: Int64 {
         startedAt + (segments.last.map { $0.offsetMs + $0.durationMs } ?? 0)
@@ -115,16 +118,21 @@ final class VisitVault {
         try write(JSONEncoder().encode(visit), visit: visit.transferId, name: "visit")
     }
 
-    func append(_ clip: PhoneSegment, opus: Data, visit: PhoneVisit) throws -> PhoneVisit {
-        let name = "clip-\(clip.id)"
-        try write(opus, visit: visit.transferId, name: name)
+    func append(_ clip: PhoneSegment, audio: PhoneCaptureClip, visit: PhoneVisit) throws -> PhoneVisit {
+        let files = ["clip-\(clip.id)"] + audio.stems.indices.map { "clip-\(clip.id)-input-\($0)" }
+        var written: [String] = []
         do {
+            for (name, bytes) in zip(files, [audio.audio] + audio.stems) {
+                try write(bytes, visit: visit.transferId, name: name)
+                written.append(name)
+            }
             var updated = visit
             updated.segments.append(clip)
+            if !audio.stems.isEmpty { updated.mixed = true }
             try save(updated)
             return updated
         } catch {
-            try? manager.removeItem(at: directory(visit.transferId).appendingPathComponent(name))
+            for name in written { try? manager.removeItem(at: directory(visit.transferId).appendingPathComponent(name)) }
             throw error
         }
     }
@@ -142,9 +150,10 @@ final class VisitVault {
             let offsetMs: Int64
             let durationMs: Int64
             let opus: Data
+            let transcript: String?
         }
         struct Transfer: Encodable {
-            let version = 1
+            let version: Int
             let id: UUID
             let startedAtMs: Int64
             let endedAtMs: Int64
@@ -153,14 +162,17 @@ final class VisitVault {
         guard let end = visit.endedAt, !visit.segments.isEmpty, visit.segments.count <= 2048 else {
             throw VisitFailure.invalid
         }
+        let includeText = visit.mixed == true && visit.segments.allSatisfy { $0.status == "done" && ($0.text?.utf8.count ?? 0) <= 16_384 }
         var bytes = 0
         let clips = try visit.segments.map { clip in
             let opus = try audio(clip, visit: visit)
-            bytes += (opus.count + 2) / 3 * 4 + 96
+            let text = includeText ? clip.text ?? "" : nil
+            bytes += (opus.count + 2) / 3 * 4 + 96 + (text?.utf8.count ?? 0)
             guard bytes <= 24 * 1024 * 1024 - 256 else { throw VisitFailure.invalid }
-            return Clip(offsetMs: clip.offsetMs, durationMs: clip.durationMs, opus: opus)
+            return Clip(offsetMs: clip.offsetMs, durationMs: clip.durationMs, opus: opus, transcript: text)
         }
         return try JSONEncoder().encode(Transfer(
+            version: visit.mixed == true ? 2 : 1,
             id: visit.transferId, startedAtMs: visit.startedAt, endedAtMs: end, clips: clips
         ))
     }

@@ -7,7 +7,7 @@ use std::{
     slice,
 };
 use tuldmi_engine::{
-    capture::visit::VisitStream,
+    capture::{dual_visit::DualVisitStream, visit::VisitStream},
     encode::{decode_ogg_opus, encode_ogg_opus},
     transcribe::{TranscriptionProvider, whisper::WhisperProvider},
 };
@@ -15,6 +15,7 @@ use tuldmi_phone_link::Visit;
 use zeroize::Zeroizing;
 
 type Clip = extern "C" fn(*mut c_void, i64, i64, *const u8, usize);
+type DualClip = extern "C" fn(*mut c_void, i64, i64, *const u8, usize, *const u8, usize, *const u8, usize);
 type Bytes = extern "C" fn(*mut c_void, *const u8, usize);
 type Samples = extern "C" fn(*mut c_void, *const f32, usize);
 
@@ -68,6 +69,39 @@ unsafe extern "C" fn tuldmi_capture_push(
             encode_ogg_opus(&mut *opus, &segment.samples).ok()?;
             clip(context, (segment.start_sample / 16) as i64, (segment.samples.len() / 16) as i64,
                 opus.as_ptr(), opus.len());
+        }
+        Some(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tuldmi_dual_open(path: *const c_char) -> *mut DualVisitStream {
+    open(|| DualVisitStream::open(Path::new(unsafe { string(path) }?)).ok())
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tuldmi_dual_close(capture: *mut DualVisitStream) {
+    if !capture.is_null() { drop(unsafe { Box::from_raw(capture) }); }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tuldmi_dual_push(
+    capture: *mut DualVisitStream, first: *const f32, second: *const f32, count: usize,
+    flush: bool, context: *mut c_void, output: DualClip,
+) -> bool {
+    check(|| {
+        let capture = unsafe { capture.as_mut() }?;
+        let first = unsafe { input(first, count, 64_000) }?;
+        let second = unsafe { input(second, count, 64_000) }?;
+        for clip in capture.push(first, second, flush) {
+            if clip.rendered.samples.len() < 16 { continue; }
+            let mut streams: [Zeroizing<Vec<u8>>; 3] = std::array::from_fn(|_| Zeroizing::new(Vec::new()));
+            for (bytes, samples) in streams.iter_mut().zip([&clip.rendered.samples[..], &clip.first[..], &clip.second[..]]) {
+                encode_ogg_opus(&mut **bytes, samples).ok()?;
+            }
+            let [mixed, a, b] = &streams;
+            output(context, (clip.rendered.start_sample / 16) as i64, (clip.rendered.samples.len() / 16) as i64,
+                mixed.as_ptr(), mixed.len(), a.as_ptr(), a.len(), b.as_ptr(), b.len());
         }
         Some(())
     })

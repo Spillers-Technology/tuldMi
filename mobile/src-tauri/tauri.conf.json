@@ -1,6 +1,6 @@
 {
-  "productName": "tuldMi Phone Link",
-  "version": "0.3.0",
+  "productName": "tuldMi",
+  "version": "0.4.0",
   "identifier": "us.spillerstech.tuldmi",
   "build": { "frontendDist": "../web/dist" },
   "app": {
@@ -11,6 +11,6 @@
   },
   "bundle": {
     "active": false,
-    "android": { "minSdkVersion": 29, "versionCode": 3 }
+    "android": { "minSdkVersion": 29, "versionCode": 4 }
   }
 }

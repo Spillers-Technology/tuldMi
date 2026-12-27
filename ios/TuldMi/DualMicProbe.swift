@@ -23,7 +23,7 @@ import Foundation
     init() { try? FileManager.default.removeItem(at: folder) }
 
     static func isReceiver(_ port: AVAudioSessionPortDescription) -> Bool {
-        [.usbAudio, .lineIn, .headsetMic].contains(port.portType)
+        DualInputRoute.isReceiver(port)
     }
 
     func start(receiver: Bool, selected: String?, update: @escaping () -> Void) {
@@ -47,54 +47,17 @@ import Foundation
         }
     }
 
-    private struct RoutingError: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
-    }
-
     private func configure(receiver: Bool, selected: String?) async throws -> [AVAudioSessionChannelDescription] {
-        let audio = AVAudioSession.sharedInstance()
-        if receiver {
-            try audio.setCategory(.record, mode: .default)
-            try audio.setActive(true)
-            let candidates = (audio.availableInputs ?? []).filter(Self.isReceiver)
-            guard let input = candidates.first(where: { $0.uid == selected }) ?? (candidates.count == 1 ? candidates.first : nil)
-            else { throw RoutingError("Connect one USB or Lightning receiver, or select it in the microphone picker.") }
-            try audio.setPreferredInput(input)
-            let deadline = ContinuousClock.now + .seconds(3)
-            while audio.currentRoute.inputs.first?.uid != input.uid && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(75))
-            }
-            guard let active = audio.currentRoute.inputs.first, active.uid == input.uid,
-                  let advertised = active.channels, !advertised.isEmpty
-            else { throw RoutingError("The receiver did not provide an active audio input.") }
-            ports = [active.uid]
-            detectedChannels = advertised.count
-            channelCount = min(2, detectedChannels)
-            names = channelCount == 1 ? ["\(active.portName) · Mono", "Right channel"] :
-                ["\(active.portName) · Left", "\(active.portName) · Right"]
-            return Array(advertised.prefix(channelCount))
+        let route = try await DualInputRoute.open(receiver: receiver, selected: selected)
+        ports = route.ports.map(\.uid)
+        detectedChannels = route.inputs.count
+        channelCount = min(2, detectedChannels)
+        if receiver, let name = route.ports.first?.portName {
+            names = ["\(name) · \(channelCount == 1 ? "Mono" : "Left")", "\(name) · Right"]
+        } else {
+            names = route.ports.map(\.portName)
         }
-        guard #available(iOS 26.2, *) else {
-            throw RoutingError("The phone-and-headset test needs iOS 26.2 or later.")
-        }
-        try audio.setCategory(.multiRoute, mode: .dualRoute, options: .allowBluetoothHFP)
-        try audio.setActive(true)
-        let deadline = ContinuousClock.now + .seconds(2)
-        let headsetTypes: [AVAudioSession.Port] = [.bluetoothHFP, .bluetoothLE, .headsetMic, .headphones]
-        repeat {
-            let inputs = audio.currentRoute.inputs
-            if let phone = inputs.first(where: { $0.portType == .builtInMic }),
-               let headset = inputs.first(where: { headsetTypes.contains($0.portType) }),
-               let phoneChannel = phone.channels?.first, let headsetChannel = headset.channels?.first,
-               phoneChannel.owningPortUID != headsetChannel.owningPortUID {
-                ports = [phone.uid, headset.uid]
-                names = [phone.portName, headset.portName]
-                return [phoneChannel, headsetChannel]
-            }
-            try await Task.sleep(for: .milliseconds(75))
-        } while ContinuousClock.now < deadline
-        throw RoutingError("The phone and headset did not expose two separate input ports. Connect a headset with a microphone and retry.")
+        return Array(route.inputs.prefix(channelCount))
     }
 
     private func beginCapture(assignments: [AVAudioSessionChannelDescription], update: @escaping () -> Void) {

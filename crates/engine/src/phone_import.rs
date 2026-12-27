@@ -1,9 +1,10 @@
 use super::Engine;
 use crate::encode::{decode_ogg_opus_bounded, peaks};
-use crate::storage::{NewAudio, NewEvent};
+use crate::storage::{NewAudio, NewEvent, Store};
 use crate::types::{EngineEvent, Source};
 use crate::{Error, Result};
 use std::io::Cursor;
+use std::path::Path;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -11,11 +12,20 @@ pub struct PhoneClip {
     pub offset_ms: i64,
     pub duration_ms: i64,
     pub opus: Zeroizing<Vec<u8>>,
+    pub transcript: Option<String>,
 }
 
 pub struct PhoneReceipt {
     pub clips: usize,
     pub already_received: bool,
+}
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyVisitReceipt {
+    pub imported: usize,
+    pub already_received: usize,
+    pub unavailable: usize,
 }
 
 impl Engine {
@@ -25,6 +35,12 @@ impl Engine {
         started_at: i64,
         ended_at: i64,
         clips: Vec<PhoneClip>,
+    ) -> Result<PhoneReceipt> {
+        self.import_phone_conversation(id, started_at, ended_at, false, clips)
+    }
+
+    pub fn import_phone_conversation(
+        &self, id: Uuid, started_at: i64, ended_at: i64, mixed: bool, clips: Vec<PhoneClip>,
     ) -> Result<PhoneReceipt> {
         let shared = &self.shared;
         let store = &shared.store;
@@ -43,6 +59,7 @@ impl Engine {
             };
             if clip.offset_ms < 0 || clip.offset_ms < previous_offset || !(1..=31_000).contains(&clip.duration_ms)
                 || end > ended_at.saturating_add(32) || clip.opus.len() > 256 * 1024
+                || clip.transcript.as_ref().is_some_and(|text| text.len() > 16_384)
             {
                 return Err(Error::Other("Invalid visit clip bounds".into()));
             }
@@ -82,9 +99,9 @@ impl Engine {
                         bytes: bytes as i64,
                         peaks,
                     }),
-                }));
+                }, clip.transcript.take()));
             }
-            store.insert_phone_visit(id, started_at, ended_at, &events)
+            store.insert_phone_visit(id, started_at, ended_at, mixed, &events)
         })();
         let events = match inserted {
             Ok(events) => events,
@@ -102,5 +119,39 @@ impl Engine {
         shared.refresh_backlog();
         let _ = shared.wake.try_send(());
         Ok(PhoneReceipt { clips, already_received: false })
+    }
+
+    pub fn import_previous_phone_library(&self, path: &Path) -> Result<LegacyVisitReceipt> {
+        let source = Store::open_previous_phone_library(path)?;
+        if source.data_dir() == self.shared.store.data_dir() {
+            return Err(Error::Other("Select the previous Phone Link library".into()));
+        }
+        let mut report = LegacyVisitReceipt::default();
+        for (id, start, end, mixed) in source.previous_phone_sessions()? {
+            if self.shared.store.received_visit(id)?.is_some() {
+                report.already_received += 1;
+                continue;
+            }
+            let imported = (|| {
+                let mut total = 0usize;
+                let mut clips = Vec::new();
+                for (event, from, to, text) in source.previous_phone_clips(id)? {
+                    let opus = Zeroizing::new(source.playback_audio(event)?);
+                    total = total.saturating_add(opus.len());
+                    if total > 24 * 1024 * 1024 {
+                        return Err(Error::Other("The visit is too large to migrate".into()));
+                    }
+                    clips.push(PhoneClip { offset_ms: from - start, duration_ms: to - from,
+                        opus, transcript: text.filter(|text| text.len() <= 16_384) });
+                }
+                self.import_phone_conversation(id, start, end, mixed, clips)
+            })();
+            match imported {
+                Ok(result) if result.already_received => report.already_received += 1,
+                Ok(_) => report.imported += 1,
+                Err(_) => report.unavailable += 1,
+            }
+        }
+        Ok(report)
     }
 }

@@ -29,6 +29,8 @@ pub mod macos_tap;
 mod pulse;
 #[cfg(feature = "whisper")]
 pub mod visit;
+#[cfg(feature = "whisper")]
+pub mod dual_visit;
 
 use std::time::Instant;
 

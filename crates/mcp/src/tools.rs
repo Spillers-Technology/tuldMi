@@ -383,11 +383,15 @@ fn cut(text: String, max: usize) -> (String, bool) {
     if text.chars().count() > max { (text.chars().take(max).collect(), true) } else { (text, false) }
 }
 
+fn origin_name(source: Source, mixed: bool) -> &'static str {
+    if mixed { "conversation" } else { source_name(source) }
+}
+
 fn event_json(event: &SpeechEvent, max_chars: usize) -> Value {
     let (text, truncated) = cut(transcript(event), max_chars);
     json!({
         "id": event.id.to_string(),
-        "source": source_name(event.source),
+        "source": origin_name(event.source, event.mixed),
         "started": time_text(event.started_at),
         "ended": time_text(event.ended_at),
         "seconds": (event.ended_at - event.started_at).max(0) as f64 / 1000.0,
@@ -406,7 +410,7 @@ fn event_line(event: &SpeechEvent) -> String {
     let (text, truncated) = cut(transcript(event), 200);
     let music = event.error.as_deref() == Some(tuldmi_engine::storage::MUSIC_NOTE);
     let text = if text.is_empty() { format!("({})", if music { "music" } else { event.status.as_str() }) } else { text };
-    format!("- {} [{}] {}{}", time_text(event.started_at), source_name(event.source), text, if truncated { "…" } else { "" })
+    format!("- {} [{}] {}{}", time_text(event.started_at), origin_name(event.source, event.mixed), text, if truncated { "…" } else { "" })
 }
 
 fn search(store: &Store, ceiling: &Ceiling, args: &Value, now: chrono::DateTime<chrono::Local>) -> ToolResult {
@@ -426,7 +430,7 @@ fn search(store: &Store, ceiling: &Ceiling, args: &Value, now: chrono::DateTime<
         .filter(|hit| ceiling.admits(hit.source, hit.at))
         .map(|hit| {
             let snippet = hit.snippet.replace([HIGHLIGHT_START, HIGHLIGHT_END], "**");
-            json!({ "event": hit.event_id.to_string(), "source": source_name(hit.source), "speaker": hit.speaker, "at": time_text(hit.at), "snippet": snippet })
+            json!({ "event": hit.event_id.to_string(), "source": origin_name(hit.source, hit.mixed), "speaker": hit.speaker, "at": time_text(hit.at), "snippet": snippet })
         })
         .collect();
     let mut text = format!("{} match(es).", matches.len());
@@ -561,7 +565,7 @@ fn get_event(store: &Store, ceiling: &Ceiling, args: &Value) -> ToolResult {
     let mut value = event_json(&event, MAX_EVENT_CHARS);
     value["segments"] = json!(segments);
     value["truncated"] = json!(truncated || value["truncated"].as_bool().unwrap_or(false));
-    let mut text = format!("{} [{}], {:.0} s, {}.", time_text(event.started_at), source_name(event.source), value["seconds"].as_f64().unwrap_or(0.0), event.status.as_str());
+    let mut text = format!("{} [{}], {:.0} s, {}.", time_text(event.started_at), origin_name(event.source, event.mixed), value["seconds"].as_f64().unwrap_or(0.0), event.status.as_str());
     for s in &segments {
         match s["speaker"].as_str() {
             Some(speaker) => text.push_str(&format!("\n{} {speaker}: {}", s["at"].as_str().unwrap_or(""), s["text"].as_str().unwrap_or(""))),
@@ -584,7 +588,7 @@ fn get_audio(store: &Store, ceiling: &Ceiling, args: &Value) -> ToolResult {
         tool: "",
         result: json!({
             "content": [
-                { "type": "text", "text": format!("Audio of the {} event at {} ({:.0} s, Ogg Opus).", source_name(event.source), time_text(event.started_at), audio.duration_ms as f64 / 1000.0) },
+                { "type": "text", "text": format!("Audio of the {} event at {} ({:.0} s, Ogg Opus).", origin_name(event.source, event.mixed), time_text(event.started_at), audio.duration_ms as f64 / 1000.0) },
                 { "type": "audio", "data": base64::engine::general_purpose::STANDARD.encode(&bytes), "mimeType": "audio/ogg" },
             ],
             "isError": false,
@@ -699,6 +703,8 @@ mod tests {
             id: uuid::Uuid::nil(),
             session_id: uuid::Uuid::nil(),
             source: Source::System,
+            mixed: false,
+            phone_visit: false,
             speaker: None,
             started_at: 0,
             ended_at: 1,

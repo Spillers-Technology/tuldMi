@@ -83,7 +83,7 @@ pub enum ExportFormat {
 mod runtime;
 #[path = "phone_import.rs"]
 mod phone_import;
-pub use phone_import::{PhoneClip, PhoneReceipt};
+pub use phone_import::{LegacyVisitReceipt, PhoneClip, PhoneReceipt};
 #[path = "separation.rs"]
 mod separation;
 use crate::dispatch::Dispatcher;
@@ -561,7 +561,9 @@ impl Engine {
                     text.push_str(&format!("\n## {next}\n\n"));
                     day = next;
                 }
-                let label = if event.source == Source::Mic {
+                let label = if event.mixed {
+                    "Conversation"
+                } else if event.source == Source::Mic {
                     "Me"
                 } else {
                     "Remote"

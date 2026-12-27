@@ -241,6 +241,10 @@ pub struct SpeechEvent {
     pub id: Uuid,
     pub session_id: Uuid,
     pub source: Source,
+    #[serde(default)]
+    pub mixed: bool,
+    #[serde(default)]
+    pub phone_visit: bool,
     pub speaker: Option<Speaker>,
     pub started_at: i64,
     pub ended_at: i64,
@@ -286,6 +290,8 @@ pub struct SearchHit {
     pub event_id: Uuid,
     pub segment_id: Uuid,
     pub source: Source,
+    #[serde(default)]
+    pub mixed: bool,
     /// Wall-clock time of the matching segment (event start + segment offset).
     pub at: i64,
     pub snippet: String,

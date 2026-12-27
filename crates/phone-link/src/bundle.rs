@@ -23,9 +23,15 @@ pub struct Clip {
     pub duration_ms: i64,
     #[serde(with = "base64_audio")]
     pub opus: Zeroizing<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
 }
 
 impl Visit {
+    pub fn is_mixed(&self) -> bool {
+        self.version == 2
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.len() > MAX_BYTES {
             return Err("The visit is too large to transfer.");
@@ -47,7 +53,10 @@ impl Visit {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if self.version != 1 || self.id.get_version_num() != 4
+        if !matches!(self.version, 1 | 2) {
+            return Err("Update tuldMi on the receiving desktop to import this visit.");
+        }
+        if self.id.get_version_num() != 4
             || self.started_at_ms <= 0 || self.ended_at_ms < self.started_at_ms
             || self.ended_at_ms - self.started_at_ms > 86_400_000
             || self.clips.is_empty() || self.clips.len() > 2048
@@ -62,11 +71,13 @@ impl Visit {
                 || !(1..=31_000).contains(&clip.duration_ms)
                 || clip.offset_ms + clip.duration_ms > elapsed + 32
                 || clip.opus.is_empty() || clip.opus.len() > 256 * 1024
+                || clip.transcript.as_ref().is_some_and(|text| !self.is_mixed() || text.len() > 16_384)
             {
                 return Err("The visit contains an invalid clip.");
             }
             previous = clip.offset_ms;
             encoded_bytes += clip.opus.len().div_ceil(3) * 4;
+            encoded_bytes += clip.transcript.as_ref().map_or(0, String::len);
         }
         if encoded_bytes + self.clips.len() * 96 + 256 > MAX_BYTES {
             return Err("The visit is too large to transfer.");

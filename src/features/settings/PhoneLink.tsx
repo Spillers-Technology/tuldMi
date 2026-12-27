@@ -16,10 +16,13 @@ export function PhoneLink() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previousLibrary, setPreviousLibrary] = useState(false);
+  const [importResult, setImportResult] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isTauri()) return;
     let mounted = true;
+    void invoke<boolean>("previous_phone_library_available").then(available => { if (mounted) setPreviousLibrary(available); }).catch(() => {});
     async function refresh() {
       try {
         const current = await invoke<Status | null>("phone_link_status");
@@ -60,6 +63,16 @@ export function PhoneLink() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function importPrevious() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await invoke<{ imported: number; alreadyReceived: number; unavailable: number }>("import_previous_phone_library");
+      setImportResult(`Copied ${result.imported} visits. ${result.alreadyReceived} already in this library. ${result.unavailable} couldn’t be copied.`);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
   }
 
   const receiving = status?.state === "receiving";
@@ -114,6 +127,10 @@ export function PhoneLink() {
         <p className="text-sm text-muted">
           Phone visits use local transcription. Select a downloaded local model in Transcription to process them.
         </p>
+        {previousLibrary && <div>
+          <Button disabled={busy || receiving} onClick={() => void importPrevious()}>Copy previous Phone Link visits</Button>
+          {importResult && <p role="status" className="mt-2 text-sm">{importResult}</p>}
+        </div>}
       </div>
     </>
   );

@@ -12,6 +12,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 internal data class SpeechClip(val offsetMs: Long, val pcm: ShortArray)
+internal data class DualSpeechClip(val offsetMs: Long, val durationMs: Long, val mix: ByteArray, val stems: List<ByteArray>)
 
 internal enum class PhoneModel(val key: String, val file: String, val bytes: Long, val hash: String) {
     TINY("tiny", "ggml-tiny.en.bin", 77_704_715, "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"),
@@ -94,14 +95,30 @@ internal object NativeSpeech {
         }
     }
 
-    fun beginCapture(context: Context) {
+    fun beginCapture(context: Context, dual: Boolean = false) {
         val file = File(context.noBackupFilesDir, VAD)
         if (!file.exists()) {
             context.assets.open(VAD).use {
                 install(it, file, 885_098, "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
             }
         }
-        begin(file.absolutePath)
+        if (dual) beginDual(file.absolutePath) else begin(file.absolutePath)
+    }
+
+    fun pushDual(first: ShortArray, second: ShortArray, flush: Boolean): List<DualSpeechClip> {
+        val data = ByteBuffer.wrap(segmentDual(first, second, flush)).order(ByteOrder.LITTLE_ENDIAN)
+        fun audio(): ByteArray {
+            val count = data.int
+            check(count in 1..minOf(256 * 1024, data.remaining()))
+            return ByteArray(count).also { data.get(it) }
+        }
+        return buildList {
+            while (data.hasRemaining()) {
+                val offset = data.long
+                val duration = data.int.toLong()
+                add(DualSpeechClip(offset, duration, audio(), listOf(audio(), audio())))
+            }
+        }
     }
 
     fun push(pcm: ShortArray, flush: Boolean): List<SpeechClip> {
@@ -120,7 +137,9 @@ internal object NativeSpeech {
     }
 
     private external fun begin(path: String)
+    private external fun beginDual(path: String)
     private external fun segment(pcm: ShortArray, flush: Boolean): ByteArray
+    private external fun segmentDual(first: ShortArray, second: ShortArray, flush: Boolean): ByteArray
     external fun encode(pcm: ShortArray): ByteArray
     external fun decode(bytes: ByteArray): ShortArray
     external fun transcribe(path: String, pcm: ShortArray): String

@@ -4,9 +4,9 @@ The iPhone app and Android app share the visit interface in `mobile/web`, the Ru
 
 A call can interrupt the microphone. tuldMi saves completed clips and pauses the visit. By default it resumes the same visit when the system signals that the microphone can return. Turn off **Auto-resume after interruptions** to resume by hand. If the OS ends the app process or automatic resume is unavailable, reopen tuldMi and tap **Resume**.
 
-Choose a microphone before starting a visit. To switch inputs within the same visit, pause, choose another microphone, and resume. While recording, tuldMi shows the microphone it is using. If a selected input is unavailable, reconnect it or choose another input.
+Choose a microphone before starting a visit. Select **Both mics** for a supported phone and headset combination, or **Both channels** for a stereo audio receiver. Confirm both microphones at the start. To switch inputs within the same visit, pause, choose another microphone, and resume. If an input disconnects, tuldMi pauses and keeps the audio already captured. Reconnect it or choose one input before resuming. **Play whole visit** plays its clips in order from the same rendered audio used for transcription and QR transfer.
 
-**Test microphone inputs** checks the phone and a headset on iOS 26.2 or Android 12 and later. It can also test a USB or Lightning receiver that exposes audio channels to the OS. Select the source and start the 15-second test with everyone's consent. Speak near each microphone in turn, then overlap briefly. Replay both feeds separately. In receiver mode you can label the channels with the participants' names for the test. Receivers with one or two identical feeds are identified in the test. Closing it discards its audio. Normal visits record from one input at a time.
+**Settings → Test microphone inputs** checks the phone and a headset on iOS 26.2 or Android 12 and later. It can also test a USB or Lightning receiver that exposes audio channels to the OS. Select the source and start with everyone's consent. Speak near each microphone in turn, then overlap briefly. Replay both feeds separately. The test reports one-channel receivers and channels that appear duplicated. Closing it discards its audio.
 
 Open a finished visit and choose **Upgrade whole visit** to reprocess all its saved speech with Small or Large v3 Turbo. The existing transcript stays available until the replacement is complete. The separate queue saves progress after each clip and estimates remaining processing time after it measures the first clip. Use **Pause upgrades** if you need to stop the queue. Charging-only jobs wait for power, and the phone schedules background processing when resources permit.
 
@@ -17,6 +17,8 @@ Open a finished visit and choose **Upgrade whole visit** to reprocess all its sa
 3. Wait until both apps confirm receipt. The visit’s audio clips appear in the desktop library at their original times. Set a downloaded local transcription model to make their text searchable. The original visit stays on your phone.
 
 A pairing code is valid for five minutes and accepts one visit. The transfer uses TLS over the local network. The audio and timestamps travel over that connection. Visit text is generated again on the desktop. A retry with a new code keeps the original visit ID, so clips aren’t duplicated.
+
+Two-microphone visits need an updated desktop app. They transfer the rendered audio and include the phone's transcript when the whole visit has finished transcribing. The desktop labels these visits as conversations. Me-only assistant queries exclude them. Settings on the main desktop app can copy phone visits with available audio from the old Phone Link library, leaving the original library intact.
 
 ## Build and verify
 

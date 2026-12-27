@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import org.json.JSONArray
 import kotlin.concurrent.thread
 
 class MainActivity : TauriActivity() {
@@ -29,6 +30,7 @@ class MainActivity : TauriActivity() {
     private var authenticating = false
     private var startOnResume = false
     private var automaticallyResumeVisit = true
+    private var pendingInputLabels: List<String> = emptyList()
     private var browser: WebView? = null
     private var coverGeneration = 0L
     private var scanner: Dialog? = null
@@ -133,9 +135,13 @@ class MainActivity : TauriActivity() {
     private fun granted(permission: String) =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun requestStart(autoResume: Boolean) {
+    private fun requestStart(autoResume: Boolean, argument: String) {
         if (session.commands.state != "idle") return
         automaticallyResumeVisit = autoResume
+        pendingInputLabels = runCatching {
+            val labels = JSONArray(argument)
+            (0 until minOf(2, labels.length())).map { labels.optString(it).trim().take(48) }
+        }.getOrDefault(emptyList())
         val missing = buildList {
             if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
@@ -165,7 +171,7 @@ class MainActivity : TauriActivity() {
         startOnResume = false
         if (!allowed()) return
         try {
-            session.start(automaticallyResumeVisit)
+            session.start(automaticallyResumeVisit, pendingInputLabels)
         } catch (_: Exception) {
             message = "Visit could not start. Check microphone and notification access."
         }
@@ -264,7 +270,7 @@ class MainActivity : TauriActivity() {
                         message = null
                         when (name) {
                             "lock" -> lock()
-                            "start", "startManual" -> requestStart(name == "start")
+                            "start", "startManual" -> requestStart(name == "start", arg)
                             "enableAutoResume", "disableAutoResume" -> session.setAutoResume(name == "enableAutoResume")
                             "selectMic" -> session.selectMic(arg)
                             "startMicTest", "startReceiverTest" -> startMicTest(name == "startReceiverTest", arg)
@@ -286,6 +292,7 @@ class MainActivity : TauriActivity() {
                             "delete" -> session.delete(arg.toLong())
                             "retention" -> session.retention(arg.toInt())
                             "replay" -> session.replay(arg.toLong())
+                            "replayVisit" -> session.replayVisit(arg.toLong())
                             "stopPlayback" -> session.stopPlayback()
                             "copy", "copyPlain" -> copy(arg.toLong(), name == "copyPlain")
                             "sendDesktop" -> sendVisit(arg.toLong())

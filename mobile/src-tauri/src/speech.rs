@@ -7,15 +7,17 @@ use jni::{
 };
 use std::{cell::RefCell, io::Cursor, panic::AssertUnwindSafe, path::Path};
 use tuldmi_engine::{
-    capture::visit::VisitStream,
+    capture::{dual_visit::DualVisitStream, visit::VisitStream},
     encode::{decode_ogg_opus, encode_ogg_opus},
     transcribe::{TranscriptionProvider, whisper::WhisperProvider},
 };
+use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 thread_local! {
     static CAPTURE: RefCell<Option<VisitStream>> = const { RefCell::new(None) };
+    static DUAL: RefCell<Option<DualVisitStream>> = const { RefCell::new(None) };
     static WHISPER: RefCell<Option<(String, WhisperProvider)>> = const { RefCell::new(None) };
 }
 
@@ -52,6 +54,46 @@ pub extern "system" fn Java_us_spillerstech_tuldmi_NativeSpeech_begin(
         let path: String = env.get_string(&path)?.into();
         CAPTURE.set(Some(VisitStream::open(Path::new(&path))?));
         Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_us_spillerstech_tuldmi_NativeSpeech_beginDual(
+    mut env: JNIEnv, _: JObject, path: JString,
+) {
+    guarded(&mut env, |env| {
+        let path: String = env.get_string(&path)?.into();
+        DUAL.set(Some(DualVisitStream::open(Path::new(&path))?));
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_us_spillerstech_tuldmi_NativeSpeech_segmentDual(
+    mut env: JNIEnv, _: JObject, left: JShortArray, right: JShortArray, flush: jboolean,
+) -> jbyteArray {
+    guarded(&mut env, |env| {
+        let first = Zeroizing::new(samples(env, left)?);
+        let second = Zeroizing::new(samples(env, right)?);
+        if first.len() != second.len() { return Err("unaligned input lanes".into()); }
+        let clips = DUAL.with_borrow_mut(|capture| {
+            let result = capture.as_mut()?.push(&first, &second, flush != 0);
+            if flush != 0 { *capture = None; }
+            Some(result)
+        }).ok_or("dual capture inactive")?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        for clip in clips {
+            if clip.rendered.samples.len() < 16 { continue; }
+            bytes.extend_from_slice(&(clip.rendered.start_sample / 16).to_le_bytes());
+            bytes.extend_from_slice(&(clip.rendered.samples.len() as u32 / 16).to_le_bytes());
+            for samples in [&clip.rendered.samples[..], &clip.first[..], &clip.second[..]] {
+                let mut opus = Zeroizing::new(Vec::new());
+                encode_ogg_opus(&mut *opus, samples)?;
+                bytes.extend_from_slice(&(u32::try_from(opus.len())?).to_le_bytes());
+                bytes.extend_from_slice(&opus);
+            }
+        }
+        Ok(env.byte_array_from_slice(&bytes)?.into_raw())
     })
 }
 

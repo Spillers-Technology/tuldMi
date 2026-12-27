@@ -143,6 +143,7 @@ it("warns about interrupted and pending visits, prevents partial copy and confir
 
 it("requires confirmation before applying retention changes", () => {
   render(<App />);
+  fireEvent.click(screen.getByText("Settings"));
   click("Keep visits for 7 days");
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "1" } });
   expect(screen.getByText(/permanently delete older/)).toBeTruthy();
@@ -229,6 +230,7 @@ it("starts a separate dual mic test explicitly and clears its samples when close
   data.micTest = { state: "idle", message: null, canReplay: false,
     phone: { name: "Phone microphone", level: 0 }, headset: { name: "Headset microphone", level: 0 } };
   render(<App />);
+  fireEvent.click(screen.getByText("Settings"));
   click("Test microphone inputs");
   expect(screen.getByRole("dialog", { name: "Microphone input test" })).toBeTruthy();
   expect(action).not.toHaveBeenCalled();
@@ -250,6 +252,7 @@ it("labels individual receiver channels and shows one replay for mono audio", ()
   data.micTest = mic;
   data.microphones = { selected: "system", active: null, options: [{ id: "usb", name: "Lavalier receiver", receiver: true }] };
   render(<App />);
+  fireEvent.click(screen.getByText("Settings"));
   click("Test microphone inputs");
   fireEvent.change(screen.getByRole("combobox", { name: "Inputs" }), { target: { value: "receiver" } });
   fireEvent.change(screen.getByRole("combobox", { name: "Receiver" }), { target: { value: "usb" } });
@@ -261,4 +264,13 @@ it("labels individual receiver channels and shows one replay for mono audio", ()
   click("Replay Jamie");
   expect(action).toHaveBeenLastCalledWith("replayPhoneMic", "");
   expect(screen.queryByRole("button", { name: "Replay right channel" })).toBeNull();
+});
+
+it("confirms both inputs in the real visit flow", () => {
+  data.microphones = { selected: "both", both: true, active: null, options: [] };
+  render(<App />);
+  click("New visit");
+  fireEvent.change(screen.getByRole("textbox", { name: /Headset input name/ }), { target: { value: "Jamie" } });
+  click("Confirm both mics and start");
+  expect(action).toHaveBeenLastCalledWith("start", '["","Jamie"]');
 });

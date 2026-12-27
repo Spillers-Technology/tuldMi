@@ -14,6 +14,7 @@ export interface Visit {
   endedAt: number | null;
   interrupted: boolean;
   segments: Segment[];
+  mixed?: boolean;
   transcriptModel?: UpgradeModel | null;
 }
 
@@ -51,11 +52,18 @@ export interface Unlocked {
   state: "idle" | "starting" | "recording" | "paused" | "stopping";
   elapsedMs: number;
   autoResume?: boolean;
-  microphones?: { selected: string; active: string | null; options: { id: string; name: string; receiver?: boolean }[] };
+  microphones?: {
+    selected: string;
+    active: string | null;
+    both?: boolean;
+    live?: { name: string; label: string; level: number }[];
+    options: { id: string; name: string; receiver?: boolean; channels?: number }[];
+  };
   micTest?: MicTest;
   error: string | null;
   retentionDays: number;
   playingId: number | null;
+  playingVisitId?: number | null;
   visits: Visit[];
   upgrades?: { paused: boolean; charging: boolean; jobs: UpgradeJob[] };
   upgradeModels?: Record<UpgradeModel, Unlocked["model"]>;
@@ -66,7 +74,7 @@ type Action = "unlock" | "lock" | "start" | "startManual" | "pause" | "resume" |
   | "enableAutoResume" | "disableAutoResume"
   | "listMics" | "selectMic"
   | "startMicTest" | "startReceiverTest" | "stopMicTest" | "clearMicTest" | "replayPhoneMic" | "replayHeadsetMic"
-  | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
+  | "delete" | "retention" | "replay" | "replayVisit" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
   | "downloadSmall" | "downloadLarge" | "upgradeSmall" | "upgradeLarge" | "chargeSmall" | "chargeLarge"
   | "pauseUpgrades" | "playUpgrades" | "retryUpgrade" | "cancelUpgrade";
 

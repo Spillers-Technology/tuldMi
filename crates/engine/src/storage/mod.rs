@@ -27,7 +27,7 @@ mod vault;
 #[cfg(test)]
 mod tests;
 
-pub const LATEST_SCHEMA: u32 = 4;
+pub const LATEST_SCHEMA: u32 = 5;
 /// Automatic retries for a transcription job before it is marked failed.
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const DEFAULT_SEARCH_LIMIT: u32 = 50;
@@ -145,7 +145,10 @@ fn source_clause(sources: &[Source]) -> String {
         .iter()
         .map(|s| format!("'{}'", s.as_str()))
         .collect();
-    format!(" AND e.source IN ({})", list.join(", "))
+    let mixed = if sources.contains(&Source::System) { "" } else {
+        " AND NOT EXISTS (SELECT 1 FROM sessions s0 WHERE s0.id=e.session_id AND s0.mixed=1)"
+    };
+    format!(" AND e.source IN ({}){mixed}", list.join(", "))
 }
 
 fn now_ms() -> i64 {
@@ -174,6 +177,7 @@ impl Store {
             include_str!("migrations/0002_asset_index.sql"),
             include_str!("migrations/0003_segment_speakers.sql"),
             include_str!("migrations/0004_local_sessions.sql"),
+            include_str!("migrations/0005_mixed_visits.sql"),
         ];
         for (index, migration) in MIGRATIONS.iter().enumerate() {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -212,6 +216,14 @@ impl Store {
     /// app may be running. Never migrates or writes the database: a schema newer or older than
     /// this engine is refused, and a missing database is an error rather than created.
     pub fn open_read_only(data_dir: &Path) -> Result<Store> {
+        Self::open_existing(data_dir, LATEST_SCHEMA)
+    }
+
+    pub(crate) fn open_previous_phone_library(data_dir: &Path) -> Result<Store> {
+        Self::open_existing(data_dir, 4)
+    }
+
+    fn open_existing(data_dir: &Path, minimum: u32) -> Result<Store> {
         let data_dir = std::path::absolute(data_dir)?;
         let path = data_dir.join("tuldmi.db");
         if !path.is_file() {
@@ -227,7 +239,7 @@ impl Store {
                 "the history was written by a newer tuldMi".into(),
             ));
         }
-        if version < LATEST_SCHEMA {
+        if version < minimum {
             return Err(Error::Other(
                 "open tuldMi once to update its history first".into(),
             ));
@@ -239,6 +251,30 @@ impl Store {
             connection: Mutex::new(connection),
             audio,
         })
+    }
+
+    pub(crate) fn previous_phone_sessions(&self) -> Result<Vec<(Uuid, i64, i64, bool)>> {
+        let conn = self.connection.lock();
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let mixer = if version >= 5 { "mixed" } else { "0" };
+        let mut query = conn.prepare(&format!("SELECT id, started_at, ended_at, {mixer} FROM sessions
+            WHERE local_only=1 AND ended_at IS NOT NULL ORDER BY started_at,id"))?;
+        let visits = query.query_map([], |row| Ok((read::uuid(row, 0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(visits)
+    }
+
+    pub(crate) fn previous_phone_clips(&self, session: Uuid) -> Result<Vec<(Uuid, i64, i64, Option<String>)>> {
+        let conn = self.connection.lock();
+        let mut query = conn.prepare("SELECT e.id,e.started_at,e.ended_at,
+            CASE WHEN e.status IN ('done','empty') THEN COALESCE((
+                SELECT group_concat(segment.text, ' ') FROM (
+                    SELECT text FROM transcript_segments WHERE event_id=e.id ORDER BY start_ms,seq
+                ) segment), '') END
+            FROM audio_events e WHERE e.session_id=?1 ORDER BY e.started_at,e.id")?;
+        let clips = query.query_map([session.to_string()], |row|
+            Ok((read::uuid(row, 0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(clips)
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -332,16 +368,31 @@ impl Store {
     }
 
     pub(crate) fn insert_phone_visit(
-        &self, id: Uuid, started_at: i64, ended_at: i64, clips: &[(Uuid, NewEvent)],
+        &self, id: Uuid, started_at: i64, ended_at: i64, mixed: bool, clips: &[(Uuid, NewEvent, Option<String>)],
     ) -> Result<Vec<SpeechEvent>> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO sessions (id, started_at, ended_at, local_only) VALUES (?1, ?2, ?3, 1)",
-            params![id.to_string(), started_at, ended_at],
+            "INSERT INTO sessions (id, started_at, ended_at, local_only, mixed) VALUES (?1, ?2, ?3, 1, ?4)",
+            params![id.to_string(), started_at, ended_at, mixed],
         )?;
-        let events = clips.iter().map(|(id, new)| self.insert_event_tx(&tx, *id, new))
-            .collect::<Result<Vec<_>>>()?;
+        let mut events = Vec::with_capacity(clips.len());
+        for (id, new, text) in clips {
+            let event = self.insert_event_tx(&tx, *id, new)?;
+            if let Some(text) = text {
+                let id_text = id.to_string();
+                let status = if text.trim().is_empty() { "empty" } else { "done" };
+                if status == "done" {
+                    tx.execute("INSERT INTO transcript_segments(id,event_id,start_ms,end_ms,text) VALUES(?1,?2,0,?3,?4)",
+                        params![Uuid::now_v7().to_string(), id_text, new.ended_at - new.started_at, text])?;
+                }
+                tx.execute("UPDATE audio_events SET status=?2,model_id='phone-import' WHERE id=?1", params![id_text, status])?;
+                tx.execute("UPDATE transcription_jobs SET state='done',updated_at=?2 WHERE event_id=?1", params![id_text, now_ms()])?;
+                events.push(read::required_event(&tx, &self.data_dir, *id)?);
+            } else {
+                events.push(event);
+            }
+        }
         tx.commit()?;
         Ok(events)
     }
@@ -352,7 +403,8 @@ impl Store {
             .as_ref()
             .map(|a| paths::relative(&self.data_dir, &a.path))
             .transpose()?;
-        let speaker = read::default_speaker(tx, new.source)?;
+        let mixed: bool = tx.query_row("SELECT mixed FROM sessions WHERE id=?1", [new.session_id.to_string()], |row| row.get(0))?;
+        let speaker_id = if mixed { None } else { Some(read::default_speaker(tx, new.source)?.id.to_string()) };
         let created_at = now_ms();
         let asset_id = if let (Some(asset), Some(path)) = (&new.audio, audio) {
             let asset_id = Uuid::now_v7();
@@ -379,7 +431,7 @@ impl Store {
              (id, session_id, source, speaker_id, started_at, ended_at, status, asset_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8)",
             params![id.to_string(), new.session_id.to_string(), new.source.as_str(),
-                speaker.id.to_string(), new.started_at, new.ended_at, asset_id, created_at],
+                speaker_id, new.started_at, new.ended_at, asset_id, created_at],
         )?;
         tx.execute(
             "INSERT INTO transcription_jobs (event_id, state, enqueued_at, updated_at)

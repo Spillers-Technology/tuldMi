@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
 use tauri::State;
-use tuldmi_engine::engine::PhoneClip;
+use tuldmi_engine::engine::{LegacyVisitReceipt, PhoneClip};
 use tuldmi_phone_link::{Receipt, Receiver, Status};
 
 use crate::AppState;
@@ -39,12 +39,14 @@ pub async fn start_phone_link(
     .ok_or("Enter this desktop’s private Wi-Fi or Ethernet IPv4 address.")?;
     let engine = state.engine.clone();
     let receiver = Receiver::start(host, move |visit| {
+        let mixed = visit.is_mixed();
         let clips = visit.clips.into_iter().map(|clip| PhoneClip {
             offset_ms: clip.offset_ms,
             duration_ms: clip.duration_ms,
             opus: clip.opus,
+            transcript: clip.transcript,
         }).collect();
-        let receipt = engine.import_phone_visit(visit.id, visit.started_at_ms, visit.ended_at_ms, clips)
+        let receipt = engine.import_phone_conversation(visit.id, visit.started_at_ms, visit.ended_at_ms, mixed, clips)
             .map_err(|_| "Couldn’t import the visit. Check available storage and try again.")?;
         Ok(Receipt { clips: receipt.clips, already_received: receipt.already_received })
     }).await?;
@@ -66,4 +68,23 @@ pub async fn cancel_phone_link(state: State<'_, AppState>) -> Result<(), String>
     }
     *active = None;
     Ok(())
+}
+
+fn previous_library(state: &AppState) -> Option<std::path::PathBuf> {
+    let path = state.data_dir.parent()?.join("com.spillerstech.tuldmi.phonelink");
+    (path != state.data_dir && path.join("tuldmi.db").is_file()).then_some(path)
+}
+
+#[tauri::command]
+pub fn previous_phone_library_available(state: State<'_, AppState>) -> bool {
+    previous_library(&state).is_some()
+}
+
+#[tauri::command]
+pub async fn import_previous_phone_library(state: State<'_, AppState>) -> Result<LegacyVisitReceipt, String> {
+    let path = previous_library(&state).ok_or("No previous Phone Link library was found.")?;
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.import_previous_phone_library(&path))
+        .await.map_err(|_| "The import stopped.")?
+        .map_err(|_| "Couldn’t open the previous library. Check that this desktop can unlock it.".into())
 }

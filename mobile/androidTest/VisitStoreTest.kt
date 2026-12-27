@@ -199,6 +199,25 @@ class VisitStoreTest {
         assertEquals(clip, store.nextUpgrade(onPower = false))
     }
 
+    @Test fun versionOneLibraryKeepsItsKeyVisitAndAudioAfterUpgrade() {
+        val visit = store.begin(old)
+        store.append(visit, 0, 1_000, audio)
+        store.update(visit, old + 1_000, end = true)
+        val segment = checkNotNull(store.next())
+        store.complete(segment, speech)
+        store.close()
+        rawDb().use { oldDb ->
+            oldDb.execSQL("DROP TABLE upgraded_segments")
+            oldDb.execSQL("DROP TABLE upgrades")
+            oldDb.execSQL("ALTER TABLE segments DROP COLUMN stems")
+            oldDb.version = 1
+        }
+        reopen()
+        assertEquals(speech, store.transcript(visit, true))
+        assertTrue(store.audio(segment).contentEquals(audio))
+        assertEquals(1, JSONObject(store.transfer(visit)).getInt("version"))
+    }
+
     @Test fun deleteDuringInferenceCannotRepublishDeletedVisit() {
         val visit = store.begin(old)
         store.append(visit, 0, 1_000, audio)

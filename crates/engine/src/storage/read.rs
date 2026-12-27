@@ -85,9 +85,9 @@ pub(super) fn events(
     let sql = format!(
         "SELECT e.id, e.session_id, e.source, e.started_at, e.ended_at, e.status,
          e.language, e.model_id, e.error, s.id, s.label, s.kind,
-         a.id, a.rel_path, a.duration_ms, a.bytes, a.peaks, a.expired_at
+         a.id, a.rel_path, a.duration_ms, a.bytes, a.peaks, a.expired_at, visit.mixed, visit.local_only
          FROM audio_events e LEFT JOIN speakers s ON s.id = e.speaker_id
-         LEFT JOIN audio_assets a ON a.id = e.asset_id {clause}"
+         LEFT JOIN audio_assets a ON a.id = e.asset_id JOIN sessions visit ON visit.id=e.session_id {clause}"
     );
     let mut statement = connection.prepare(&sql)?;
     let mut events = statement
@@ -122,6 +122,8 @@ pub(super) fn events(
                 id: uuid(row, 0)?,
                 session_id: uuid(row, 1)?,
                 source: source(row, 2)?,
+                mixed: row.get(18)?,
+                phone_visit: row.get(19)?,
                 started_at: row.get(3)?,
                 ended_at: row.get(4)?,
                 status: EventStatus::parse(&status)

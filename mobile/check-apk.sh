@@ -7,7 +7,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$tools/aapt" dump badging "$apk" >"$tmp/badging"
 grep -F "package: name='us.spillerstech.tuldmi.phonelink'" "$tmp/badging"
-grep -F "versionCode='3' versionName='0.3.0'" "$tmp/badging"
+grep -F "versionCode='4' versionName='0.4.0'" "$tmp/badging"
+grep -Fx "application-label:'tuldMi'" "$tmp/badging"
 grep -Fx "sdkVersion:'29'" "$tmp/badging"
 grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$tmp/badging"
 grep -F "launchable-activity: name='us.spillerstech.tuldmi.MainActivity'" "$tmp/badging"
@@ -23,7 +24,7 @@ for lib in "$libs"/*.so; do
     readelf -lW "$lib" | awk '$1 == "LOAD" { seen=1; if ($NF != "0x4000" && $NF != "0x10000") bad=1 } END { exit !seen || bad }'
 done
 nm -D "$libs/libtuldmi_android.so" >"$tmp/symbols"
-for method in begin segment encode decode transcribe; do
+for method in begin segment beginDual segmentDual encode decode transcribe; do
     grep -F " T Java_us_spillerstech_tuldmi_NativeSpeech_$method" "$tmp/symbols"
 done
 grep -F ' T Java_us_spillerstech_tuldmi_PhoneTransfer_send' "$tmp/symbols"

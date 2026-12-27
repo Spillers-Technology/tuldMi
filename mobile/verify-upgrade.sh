@@ -15,7 +15,7 @@ apply=${4:-}
 [[ -z $apply || $apply == --apply ]] || usage
 tools="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/37.0.0"
 adb=${ADB:-adb}
-package=us.spillerstech.tuldmi
+package=us.spillerstech.tuldmi.phonelink
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 

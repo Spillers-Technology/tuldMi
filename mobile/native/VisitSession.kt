@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.SystemClock
+import android.os.Build
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -47,18 +49,25 @@ class VisitSession private constructor(private val context: Context) {
     internal val dualMicProbe = DualMicProbe(context)
     internal val selectedMic get() = preferences.getString("visitMicrophone", "system") ?: "system"
     @Volatile internal var activeMicName: String? = null
+    @Volatile internal var inputLabels: List<String> = emptyList()
+        private set
+    @Volatile internal var liveInputs = JSONArray()
     @Volatile private var playingId: Long? = null
+    @Volatile private var playingVisitId: Long? = null
+    private val playbackQueue = ArrayDeque<Long>()
     private var track: AudioTrack? = null
 
     fun snapshot(): JSONObject = JSONObject()
         .put("state", commands.state)
         .put("elapsedMs", elapsed)
         .put("autoResume", autoResume)
-        .put("microphones", microphones.snapshot(selectedMic, activeMicName))
+        .put("microphones", microphones.snapshot(selectedMic, activeMicName).put("both", Build.VERSION.SDK_INT >= 31)
+            .put("live", liveInputs))
         .put("micTest", dualMicProbe.snapshot())
         .put("error", recordingError ?: queueError ?: JSONObject.NULL)
         .put("retentionDays", days)
         .put("playingId", playingId ?: JSONObject.NULL)
+        .put("playingVisitId", playingVisitId ?: JSONObject.NULL)
         .put("upgrades", JSONObject().put("paused", upgradesPaused).put("charging", onPower())
             .put("jobs", store.upgradeSnapshot(upgradeRunning)))
         .put("visits", store.history())
@@ -80,11 +89,12 @@ class VisitSession private constructor(private val context: Context) {
         recordingError = "Visit recovered. Resume recording when you’re ready."
     }
 
-    @Synchronized fun start(autoResume: Boolean) {
+    @Synchronized fun start(autoResume: Boolean, labels: List<String>) {
         check(commands.state == "idle")
         check(!dualMicProbe.busy)
         dualMicProbe.clear()
         setAutoResume(autoResume)
+        inputLabels = labels
         stopPlayback()
         recordingError = null
         if (!VisitService.allowed(context)) {
@@ -149,10 +159,16 @@ class VisitSession private constructor(private val context: Context) {
 
     internal fun selectMic(id: String) {
         if (commands.state != "idle" && commands.state != "paused") return
-        if (id == "system" || microphones.find(id) != null) {
+        if (id == "system" || id == "both" && Build.VERSION.SDK_INT >= 31 || microphones.find(id.removePrefix("stereo:")) != null) {
             check(preferences.edit().putString("visitMicrophone", id).commit())
             commands.disableAutomaticResume()
         }
+    }
+
+    internal fun selectedMicAvailable(): Boolean = when (val selected = selectedMic) {
+        "system" -> true
+        "both" -> microphones.options().count { it.headset } == 1
+        else -> microphones.find(selected.removePrefix("stereo:")) != null
     }
 
     internal fun resumedFromInterruption() { recordingError = null }
@@ -287,6 +303,19 @@ class VisitSession private constructor(private val context: Context) {
     @Synchronized fun replay(segmentId: Long) {
         check(commands.state == "idle")
         stopPlayback()
+        playClip(segmentId)
+    }
+
+    @Synchronized fun replayVisit(visit: Long) {
+        check(commands.state == "idle")
+        stopPlayback()
+        playbackQueue.addAll(store.playbackClips(visit))
+        val first = playbackQueue.removeFirstOrNull() ?: return
+        playingVisitId = visit
+        try { playClip(first) } catch (e: Exception) { stopPlayback(); throw e }
+    }
+
+    private fun playClip(segmentId: Long) {
         val pcm = NativeSpeech.decode(store.audio(segmentId))
         require(pcm.isNotEmpty())
         val output = AudioTrack.Builder()
@@ -315,7 +344,13 @@ class VisitSession private constructor(private val context: Context) {
                         if (SystemClock.elapsedRealtime() >= deadline ||
                             output.playbackHeadPosition >= count ||
                             output.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                            stopPlayback()
+                            releasePlayback()
+                            val next = playbackQueue.removeFirstOrNull()
+                            if (next == null) stopPlayback()
+                            else try { playClip(next) } catch (_: Exception) {
+                                stopPlayback()
+                                recordingError = "Couldn’t play the rest of this visit."
+                            }
                             return@thread
                         }
                     }
@@ -330,6 +365,12 @@ class VisitSession private constructor(private val context: Context) {
     }
 
     @Synchronized fun stopPlayback() {
+        playingVisitId = null
+        playbackQueue.clear()
+        releasePlayback()
+    }
+
+    private fun releasePlayback() {
         val output = track ?: return
         track = null
         playingId = null

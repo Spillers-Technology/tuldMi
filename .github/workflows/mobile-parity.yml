@@ -1,7 +1,7 @@
 name: Mobile parity
 on:
   push:
-    branches: [feat/ios-phone-link]
+    branches: [feat/ios-phone-link, feat/mobile-visit-upgrades]
     paths: ['Cargo.*', 'crates/**', 'src/**', 'src-tauri/**', 'mobile/web/**']
   workflow_dispatch:
 permissions:
@@ -46,6 +46,7 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)" XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)"
           openssl rand -hex 32 | tr -d '\n' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-          cargo test --locked -p tuldmi-engine --no-default-features --test engine imported_phone_visit
+          cargo test --locked -p tuldmi-engine --no-default-features --test engine phone_visit
           cargo test --locked -p tuldmi-engine --no-default-features --lib phone_visit_jobs
+          cargo test --locked -p tuldmi-engine --lib dual_visit::tests
       - run: cargo check --locked -p tuldmi --no-default-features

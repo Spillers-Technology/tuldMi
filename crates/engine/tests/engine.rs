@@ -435,7 +435,7 @@ fn imported_phone_visit_survives_restart_and_retries_without_duplicate_clips() {
     let duration_ms = (samples.len() / 16) as i64;
     let mut opus = Vec::new();
     encode_ogg_opus(&mut opus, &samples).unwrap();
-    let make_clip = || PhoneClip { offset_ms: 1_250, duration_ms, opus: Zeroizing::new(opus.clone()) };
+    let make_clip = || PhoneClip { offset_ms: 1_250, duration_ms, opus: Zeroizing::new(opus.clone()), transcript: None };
     let end = start + 1_250 + duration_ms;
 
     let mut invalid = make_clip();
@@ -461,4 +461,39 @@ fn imported_phone_visit_survives_restart_and_retries_without_duplicate_clips() {
     assert_eq!(reopened.list_events(None, 10).unwrap().len(), 1);
     assert_eq!(reopened.playback_audio(event.id).unwrap(), opus);
     reopened.shutdown();
+}
+
+#[test]
+fn mixed_phone_visit_preserves_one_transcript_and_excludes_me_queries() {
+    use tuldmi_engine::engine::PhoneClip;
+    use tuldmi_engine::encode::encode_ogg_opus;
+    use tuldmi_engine::types::{SearchQuery, Source};
+    use uuid::Uuid;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::start_with_provider(config(dir.path()), Arc::new(Collect::default()),
+        Arc::new(FakeProvider::new())).unwrap();
+    let id = Uuid::new_v4();
+    let samples = fixture();
+    let duration_ms = (samples.len() / 16) as i64;
+    let mut opus = Vec::new();
+    encode_ogg_opus(&mut opus, &samples).unwrap();
+    let clip = || PhoneClip { offset_ms: 0, duration_ms, opus: Zeroizing::new(opus.clone()),
+        transcript: Some("Synthetic conversation marker".into()) };
+    let at = 1_780_000_000_000;
+    assert!(!engine.import_phone_conversation(id, at, at + duration_ms, true, vec![clip()]).unwrap().already_received);
+    assert!(engine.import_phone_conversation(id, at, at + duration_ms, true, vec![clip()]).unwrap().already_received);
+    let mut events = engine.list_events(None, 10).unwrap();
+    assert_eq!(events.len(), 1);
+    let event = events.pop().unwrap();
+    assert!(event.mixed && event.phone_visit && event.speaker.is_none());
+    assert_eq!(event.segments[0].text, "Synthetic conversation marker");
+    let store = engine.store();
+    assert!(store.get_event_matching(event.id, None, &[Source::Mic]).unwrap().is_none());
+    assert_eq!(store.event_summary(None, &[Source::Mic]).unwrap().0, 0);
+    let query = SearchQuery { text: "marker".into(), sources: vec![Source::Mic], ..Default::default() };
+    assert!(store.search_by_time(&query).unwrap().is_empty());
+    assert_eq!(store.search_by_time(&SearchQuery { sources: vec![], ..query }).unwrap().len(), 1);
+    engine.shutdown();
 }

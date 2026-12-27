@@ -118,6 +118,19 @@ export function buildTimeline(events: SpeechEvent[], gapMs: number = CONVERSATIO
 /** Group the already chronological store snapshot without copying or sorting it again. */
 export function groupSortedTimeline(sorted: SpeechEvent[], gapMs = CONVERSATION_GAP_MS): TimelineRow[] {
   const rows: TimelineRow[] = [];
+  const visits = new Map<string, Conversation>();
+  for (const event of sorted) {
+    if (!event.phoneVisit) continue;
+    let visit = visits.get(event.sessionId);
+    if (!visit) {
+      visit = { id: event.sessionId, startedAt: event.startedAt, endedAt: event.endedAt,
+        events: [], sources: { mic: 0, system: 0 } };
+      visits.set(event.sessionId, visit);
+    }
+    visit.events.push(event);
+    visit.endedAt = Math.max(visit.endedAt, event.endedAt);
+    visit.sources[event.source] += 1;
+  }
   let current: Conversation | null = null;
   let nextDay = -Infinity;
 
@@ -127,6 +140,8 @@ export function groupSortedTimeline(sorted: SpeechEvent[], gapMs = CONVERSATION_
   };
 
   for (const ev of sorted) {
+    const visit = ev.phoneVisit ? visits.get(ev.sessionId) : undefined;
+    if (visit && visit.events[0].id !== ev.id) continue;
     if (ev.startedAt >= nextDay) {
       flush();
       const at = startOfDay(ev.startedAt);
@@ -137,6 +152,11 @@ export function groupSortedTimeline(sorted: SpeechEvent[], gapMs = CONVERSATION_
       const prevEnd: number = (current as Conversation).endedAt;
       flush();
       rows.push({ kind: "gap", key: `g:${ev.id}`, from: prevEnd, to: ev.startedAt });
+    }
+    if (visit) {
+      flush();
+      rows.push({ kind: "conversation", key: `c:${visit.id}`, conversation: visit });
+      continue;
     }
     if (!current) {
       current = {
@@ -170,8 +190,8 @@ export function eventText(ev: SpeechEvent): string {
     .join(" ");
 }
 
-export function sourceLabel(ev: Pick<SpeechEvent, "source" | "speaker">): string {
-  return ev.speaker?.label ?? (ev.source === "mic" ? "Me" : "Remote");
+export function sourceLabel(ev: Pick<SpeechEvent, "source" | "speaker" | "mixed">): string {
+  return ev.speaker?.label ?? (ev.mixed ? "Conversation" : ev.source === "mic" ? "Me" : "Remote");
 }
 
 // ---------------------------------------------------------------------------------------------

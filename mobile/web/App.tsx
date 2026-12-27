@@ -57,10 +57,14 @@ function Model({ model, send }: { model: Unlocked["model"]; send: Send }) {
 
 function Recorder({ data, send }: { data: Unlocked; send: Send }) {
   const [autoResume, setAutoResume] = useState(data.autoResume !== false);
+  const [labels, setLabels] = useState(["", ""]);
+  const mic = data.microphones?.selected;
+  const dual = mic === "both" || mic?.startsWith("stereo:");
   if (data.state === "idle") return (
     <Dialog.Root onOpenChange={open => {
       if (open) {
         setAutoResume(data.autoResume !== false);
+        setLabels(["", ""]);
         if (data.microphones) send("listMics");
       }
     }}>
@@ -77,6 +81,13 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
               : "You can pause or stop from the notification, even while locked."}
           </Dialog.Description>
           <MicrophonePicker data={data} send={send} />
+          {dual && <div className="microphone-picker">
+            <label>{mic === "both" ? "Phone input name (optional)" : "Left input name (optional)"}
+              <input value={labels[0]} maxLength={48} onChange={event => setLabels([event.target.value, labels[1]])} /></label>
+            <label>{mic === "both" ? "Headset input name (optional)" : "Right input name (optional)"}
+              <input value={labels[1]} maxLength={48} onChange={event => setLabels([labels[0], event.target.value])} /></label>
+            <p>Both inputs contribute to the saved visit.</p>
+          </div>}
           <label className="check"><input type="checkbox" checked={autoResume} onChange={event => setAutoResume(event.target.checked)} />Resume automatically when the microphone is available again</label>
           {(!data.mic || !data.notifications) && <p>
             Allow {(!data.mic && !data.notifications) ? "microphone access and notifications" : !data.mic ? "microphone access" : "notifications"} to begin.
@@ -84,7 +95,9 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
           </p>}
           {data.model !== "ready" && <p>Transcription waits for the English model.</p>}
           <Dialog.Close asChild>
-            <button className="primary wide" onClick={() => send(autoResume ? "start" : "startManual")}>Confirm and start</button>
+            <button className="primary wide" onClick={() => send(autoResume ? "start" : "startManual", dual ? JSON.stringify(labels) : undefined)}>
+              {dual ? "Confirm both mics and start" : "Confirm and start"}
+            </button>
           </Dialog.Close>
           <Dialog.Close asChild><button className="wide">Cancel</button></Dialog.Close>
         </Dialog.Content>
@@ -100,7 +113,10 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
         <time>{mediaTime(data.elapsedMs)}</time>
       </div>
       <small>Visit time includes pauses</small>
-      {state === "recording" && data.microphones?.active && <p className="input-in-use"><Mic />{data.microphones.active}</p>}
+      {state === "recording" && (data.microphones?.live?.length ? <div className="microphone-picker">
+        {data.microphones.live.map((input, index) => <label key={index}>{input.label ? `${input.label} · ${input.name}` : input.name}
+          {data.microphones!.live!.length > 1 && <meter min={0} max={1} value={input.level} aria-label={`${input.name} level`} />}</label>)}
+      </div> : data.microphones?.active && <p className="input-in-use"><Mic />{data.microphones.active}</p>)}
       {state === "paused" && <MicrophonePicker data={data} send={send} />}
       {state !== "stopping" && data.autoResume !== undefined &&
         <label className="check"><input type="checkbox" checked={data.autoResume}
@@ -118,12 +134,16 @@ function MicrophonePicker({ data, send }: { data: Unlocked; send: Send }) {
   const microphones = data.microphones;
   if (!microphones) return null;
   const { selected, options } = microphones;
-  const disconnected = selected !== "system" && !options.some(option => option.id === selected);
+  const stereo = options.filter(option => option.receiver && option.channels !== 1);
+  const disconnected = selected !== "system" && selected !== "both" && !options.some(option => option.id === selected)
+    && !stereo.some(option => `stereo:${option.id}` === selected);
   return <div className="microphone-picker">
     <label>Microphone<select value={selected} onChange={event => send("selectMic", event.target.value)}>
       <option value="system">System default</option>
+      {microphones.both && <option value="both">Both mics · phone and headset</option>}
       {disconnected && <option value={selected} disabled>Selected microphone unavailable</option>}
       {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+      {stereo.map(option => <option key={`stereo:${option.id}`} value={`stereo:${option.id}`}>{option.name} · Both channels</option>)}
     </select></label>
     <button className="secondary" onClick={() => send("listMics")}>Refresh microphones</button>
   </div>;
@@ -383,6 +403,10 @@ function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; s
       <h1>Visit transcript</h1>
       <time>{stamp(visit.startedAt)} · {visit.interrupted ? "Interrupted" : visit.endedAt == null ? "In progress" : "Stopped " + clockSeconds(visit.endedAt)}</time>
       {visit.interrupted && <p className="notice">Recording was interrupted. The last audio may be missing.</p>}
+      {finished && visit.segments.length > 0 && <button className="primary wide" disabled={data.state !== "idle"}
+        onClick={() => data.playingVisitId === visit.id ? send("stopPlayback") : send("replayVisit", visit.id)}>
+        {data.playingVisitId === visit.id ? <><Square />Stop visit playback</> : <><Play />Play whole visit</>}
+      </button>}
       {canCopy && <div className="panel">
         <button className="primary wide" onClick={() => send(plain ? "copyPlain" : "copy", visit.id)}><Copy />Copy whole visit</button>
         <label className="check"><input type="checkbox" checked={plain} onChange={e => setPlain(e.target.checked)} />Plain text without timestamps</label>
@@ -458,8 +482,11 @@ function Journal({ data, send }: { data: Unlocked; send: Send }) {
             setSelected(id);
             window.scrollTo(0, 0);
           }} />
-          {idle && !search && <DualMicTest data={data} send={send} />}
-          <Retention days={data.retentionDays} send={send} />
+          <details className="panel">
+            <summary>Settings</summary>
+            {idle && !search && <DualMicTest data={data} send={send} />}
+            <Retention days={data.retentionDays} send={send} />
+          </details>
         </>}
     </>
   );

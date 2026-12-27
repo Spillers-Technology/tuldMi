@@ -21,6 +21,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Explicit user start only. Never restart capture after process loss. */
 class VisitService : Service() {
@@ -168,9 +171,8 @@ class VisitService : Service() {
                     commands.paused()
                     notifyState()
                     while (commands.pauseRequested && !commands.stopRequested) {
-                        val selection = session.selectedMic
                         if (commands.isWaitingToResume() && !microphones.busy() && allowed(this) &&
-                            (selection == "system" || microphones.find(selection) != null) &&
+                            session.selectedMicAvailable() &&
                             commands.resumeIfReady(session.autoResume, microphoneReady = true)) {
                             session.resumedFromInterruption()
                             break
@@ -184,7 +186,7 @@ class VisitService : Service() {
                     } catch (e: MicrophoneUnavailable) {
                         if (visit == 0L) throw InterruptedVisit("The microphone is unavailable. Try starting again.")
                         session.store.update(visit, start + session.elapsed)
-                        val message = if (session.selectedMic == "system") "The microphone is unavailable. This visit is paused."
+                        val message = e.detail ?: if (session.selectedMic == "system") "The microphone is unavailable. This visit is paused."
                             else "The selected microphone is unavailable. Reconnect it or choose another microphone."
                         session.interruption(message, e.autoResumeEligible)
                     }
@@ -220,9 +222,12 @@ class VisitService : Service() {
         val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tuldMi:visit")
         wake.acquire()
         try {
-            val input = session.selectedMic.let { choice ->
-                if (choice == "system") null else microphones.find(choice) ?: throw MicrophoneUnavailable(true)
+            val choice = session.selectedMic
+            if (choice == "both" || choice.startsWith("stereo:")) {
+                recordDual(choice)
+                return
             }
+            val input = if (choice == "system") null else microphones.find(choice) ?: throw MicrophoneUnavailable(true)
             if (input?.headset == true) microphones.routeHeadset(input) { !commands.stopRequested }
             NativeSpeech.beginCapture(this)
             if (commands.stopRequested) return
@@ -249,7 +254,7 @@ class VisitService : Service() {
                 if (visit == 0L) {
                     start = System.currentTimeMillis()
                     session.origin = SystemClock.elapsedRealtime()
-                    visit = session.store.begin(start)
+                    visit = session.store.begin(start, session.inputLabels)
                 }
                 try {
                     read(recorder, base, sampleRate, input)
@@ -263,7 +268,72 @@ class VisitService : Service() {
             }
         } finally {
             session.activeMicName = null
+            session.liveInputs = JSONArray()
             try { microphones.release() } finally { wake.release() }
+        }
+    }
+
+    private fun recordDual(choice: String) {
+        if (visit == 0L) {
+            start = System.currentTimeMillis()
+            session.origin = SystemClock.elapsedRealtime()
+            visit = session.store.begin(start, session.inputLabels)
+        }
+        VisitDualInput(microphones, choice).use { stream ->
+            stream.start { !commands.stopRequested }
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            while (!commands.stopRequested && !stream.available()) {
+                if (SystemClock.elapsedRealtime() >= deadline) throw MicrophoneUnavailable(stream.reconnectable(),
+                    "Both microphones couldn’t stay available. Reconnect them or choose one microphone.")
+                stream.read()
+                SystemClock.sleep(20)
+            }
+            if (commands.stopRequested) return
+            NativeSpeech.beginCapture(this, dual = true)
+            val base = session.elapsed
+            var samples = 0L
+            var last = SystemClock.elapsedRealtime()
+            var lastMeter = 0L
+            try {
+                while (!commands.stopRequested && !commands.pauseRequested) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (!stream.available()) throw MicrophoneUnavailable(stream.reconnectable(),
+                        "A microphone disconnected or became unavailable. This visit is paused.")
+                    val pair = stream.read()
+                    if (pair == null) {
+                        if (now - last > 3_000) throw MicrophoneUnavailable(stream.reconnectable())
+                        SystemClock.sleep(10)
+                        continue
+                    }
+                    last = now
+                    if (samples == 0L) { commands.recording(); notifyState() }
+                    samples += pair.first.size
+                    if (session.elapsed - base - samples / 16 > 3_000) {
+                        throw MicrophoneUnavailable(detail = "Microphone processing fell behind. This visit is paused.")
+                    }
+                    if (now - lastMeter > 180) {
+                        session.liveInputs = JSONArray().apply {
+                            for ((index, channel) in listOf(pair.first, pair.second).withIndex()) {
+                                val rms = sqrt(channel.sumOf { val value = it / 32_768.0; value * value } / channel.size)
+                                put(JSONObject().put("name", stream.names[index]).put("level", sqrt(rms))
+                                    .put("label", session.inputLabels.getOrNull(index) ?: ""))
+                            }
+                        }
+                        lastMeter = now
+                    }
+                    heartbeat(null)
+                    saveDual(base, pair.first, pair.second)
+                }
+            } finally {
+                saveDual(base, shortArrayOf(), shortArrayOf(), true)
+            }
+        }
+    }
+
+    private fun saveDual(base: Long, first: ShortArray, second: ShortArray, flush: Boolean = false) {
+        for (clip in NativeSpeech.pushDual(first, second, flush)) {
+            session.store.append(visit, base + clip.offsetMs, clip.durationMs, clip.mix, clip.stems)
+            session.kick()
         }
     }
 

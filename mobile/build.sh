@@ -20,11 +20,6 @@ cp native/*.kt "$main/java/$pkg/"
 cp test/*.kt "$app/src/test/java/$pkg/"
 cp androidTest/*.kt "$app/src/androidTest/java/$pkg/"
 cp native/AndroidManifest.xml "$main/"
-debug_suffix=.debug
-if [[ ${TULDMI_ANDROID_DEVICE_TEST:-0} == 1 ]]; then
-    debug_suffix=.micprobe
-    sed -i 's/android:label="@string\/app_name"/android:label="tuldMi Mic Check"/' "$main/AndroidManifest.xml"
-fi
 cp native/no_transfer.xml "$main/res/xml/"
 cp ../src-tauri/resources/ggml-silero-v6.2.0.bin "$main/assets/"
 cp ../src-tauri/licenses/*.txt ../LICENSE ../THIRD_PARTY_NOTICES.md "$main/assets/licenses/"
@@ -35,13 +30,13 @@ sed -i -e '/testInstrumentationRunner =/d' -e '/^    defaultConfig {/a\        t
        -e '/applicationIdSuffix =/d' \
        -e 's/enable = true/enable = false/' "$app/build.gradle.kts"
 # Set the suffix directly, independent of how the generator declares debug.
-cat >>"$app/build.gradle.kts" <<GRADLE
+cat >>"$app/build.gradle.kts" <<'GRADLE'
 
 dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
 android {
-    buildTypes.getByName("debug").applicationIdSuffix = "$debug_suffix"
+    buildTypes.getByName("debug").applicationIdSuffix = ".debug"
     buildTypes.getByName("release").applicationIdSuffix = ".phonelink"
 }
 GRADLE
@@ -53,7 +48,7 @@ org.gradle.jvmargs=-Xmx1536m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8
 kotlin.compiler.execution.strategy=in-process
 org.gradle.configuration-cache=false
 PROPS
-if [[ "$TULDMI_ANDROID_TARGET" == x86_64 || ${TULDMI_ANDROID_DEVICE_TEST:-0} == 1 ]]; then
+if [[ "$TULDMI_ANDROID_TARGET" == x86_64 ]]; then
     "$cli" android build --ci --apk --debug --split-per-abi --target "$TULDMI_ANDROID_TARGET"
 else
     "$cli" android build --ci --apk --target aarch64

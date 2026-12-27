@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal class MicrophoneUnavailable(val autoResumeEligible: Boolean = false) : Exception()
+internal class MicrophoneUnavailable(val autoResumeEligible: Boolean = false, val detail: String? = null) : Exception(detail)
 
 internal data class MicrophoneOption(val id: String, val device: AudioDeviceInfo, val headset: Boolean)
 
@@ -47,7 +47,7 @@ internal class VisitMicrophones(private val context: Context) {
     fun snapshot(selected: String, activeName: String?): JSONObject = JSONObject().put("selected", selected)
         .put("active", activeName ?: JSONObject.NULL).put("options", JSONArray().apply {
             for (input in options()) put(JSONObject().put("id", input.id).put("name", name(input.device))
-                .put("receiver", isReceiver(input)))
+                .put("receiver", isReceiver(input)).put("channels", input.device.channelCounts.maxOrNull() ?: 0))
         })
 
     fun name(device: AudioDeviceInfo) = when (device.type) {

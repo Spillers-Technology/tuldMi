@@ -1252,13 +1252,13 @@ fn phone_visit_jobs_are_never_dispatched_to_remote_transcription() -> Result<()>
     let (dir, store) = setup()?;
     let id = Uuid::new_v4();
     let clip = Uuid::now_v7();
-    store.insert_phone_visit(id, 1, 101, &[(clip, NewEvent {
+    store.insert_phone_visit(id, 1, 101, false, &[(clip, NewEvent {
         session_id: id,
         source: Source::Mic,
         started_at: 1,
         ended_at: 101,
         audio: Some(audio(dir.path().join("audio/phone.ogg"))),
-    })])?;
+    }, None)])?;
     assert!(store.next_job_for_backend(true)?.is_none());
     let desktop = store.start_session(121)?;
     let event = insert(&store, &desktop, 121, Some(audio(dir.path().join("audio/desktop.ogg"))))?;

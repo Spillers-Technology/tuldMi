@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import CallKit
 import CryptoKit
 import LocalAuthentication
 import UIKit
@@ -70,7 +71,7 @@ private final class NativeOutput {
     }
 }
 
-final class VisitController: UIViewController, WKNavigationDelegate, DataScannerViewControllerDelegate {
+final class VisitController: UIViewController, WKNavigationDelegate, DataScannerViewControllerDelegate, CXCallObserverDelegate {
     private let cover = UIView()
     private let coverLabel = UILabel()
     private let retryButton = UIButton(type: .system)
@@ -86,6 +87,10 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var interruptionNotice: String?
     private var awaitingInterruptionEnd = false
     private var resumeRecommended = false
+    private let calls = CXCallObserver()
+    private var interruptedByCall = false
+    private var callResumeRetries = 0
+    private var hasActiveCall: Bool { calls.calls.contains { !$0.hasEnded } }
     private var awaitingInputReturn = false
     private var autoResume: Bool { (UserDefaults.standard.object(forKey: "autoResumeVisit") as? Bool) ?? true }
     private var audioSaveTask = UIBackgroundTaskIdentifier.invalid
@@ -104,6 +109,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var timer: Timer?
     private var nextId: Int64 = 0
     private var playingId: Int64?
+    private var playingVisitId: Int64?
+    private var playbackQueue: ArraySlice<Int64> = []
     private var playback: (AVAudioEngine, AVAudioPlayerNode)?
     private let worker = DispatchQueue(label: "tuldmi.speech", qos: .utility)
     private var processing = false
@@ -114,6 +121,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var upgradesPaused: Bool { UserDefaults.standard.bool(forKey: "upgradesPaused") }
     private var onPower: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
     private var pendingStart = false
+    private var pendingInputLabels: [String]?
     private var pendingScan: Int64?
     private var scanning: (DataScannerViewController, Int64)?
     private var sending = false
@@ -178,6 +186,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         loadPage()
 
         let notifications = NotificationCenter.default
+        calls.setDelegate(self, queue: .main)
         UIDevice.current.isBatteryMonitoringEnabled = true
         notifications.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryStateDidChangeNotification, object: nil)
         notifications.addObserver(self, selector: #selector(mask), name: UIApplication.willResignActiveNotification, object: nil)
@@ -285,6 +294,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     @objc private func foreground() {
         finishUnlockIfActive()
+        callEndedIfReady()
         if pendingStart && allowed {
             pendingStart = false
             start()
@@ -305,6 +315,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         case .began:
             if dualMicProbe.busy { dualMicProbe.clear(); publishMicTest() }
             guard state == "recording" || state == "stopping" && interruptionNotice != nil else { return }
+            if hasActiveCall { interruptedByCall = autoResume }
             awaitingInterruptionEnd = autoResume
             resumeRecommended = false
             pause(afterInterruption: true)
@@ -318,8 +329,31 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         }
     }
 
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        if !call.hasEnded {
+            if dualMicProbe.busy { dualMicProbe.clear(); publishMicTest() }
+            guard state == "recording" || state == "starting" || state == "stopping" && interruptionNotice != nil else { return }
+            interruptedByCall = autoResume
+            awaitingInterruptionEnd = autoResume
+            resumeRecommended = false
+            if state == "starting" { startingCapture?.cancel() }
+            else { pause(afterInterruption: true) }
+        } else {
+            callEndedIfReady()
+        }
+    }
+
+    private func callEndedIfReady() {
+        guard interruptedByCall, autoResume, !hasActiveCall else { return }
+        interruptedByCall = false
+        awaitingInterruptionEnd = false
+        callResumeRetries = 2
+        resumeRecommended = true
+        resumeAutomaticallyIfReady()
+    }
+
     private func resumeAutomaticallyIfReady() {
-        guard state == "paused", autoResume, resumeRecommended else { return }
+        guard state == "paused", autoResume, resumeRecommended, !hasActiveCall else { return }
         resumeRecommended = false
         do { try resume() }
         catch { interruptionNotice = "The microphone is still unavailable. Tap Resume when you’re ready." }
@@ -332,6 +366,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             awaitingInterruptionEnd = false
             resumeRecommended = false
             awaitingInputReturn = false
+            interruptedByCall = false
+            callResumeRetries = 0
         }
     }
 
@@ -355,12 +391,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         if dualMicProbe.busy { dualMicProbe.routeChanged(); publishMicTest(); return }
         let audio = AVAudioSession.sharedInstance()
         if let available = audio.availableInputs { microphoneOptions = available }
-        if let selectedInput, state == "recording", audio.currentRoute.inputs.first?.uid != selectedInput {
+        if state == "recording", capture?.isOnSelectedRoute() == false {
             awaitingInputReturn = autoResume
             pause(afterInterruption: true)
             interruptionNotice = "The selected microphone disconnected. Reconnect it or choose another microphone."
         } else if let selectedInput, deviceAdded, state == "paused", awaitingInputReturn, !awaitingInterruptionEnd,
-                  microphoneOptions.contains(where: { $0.uid == selectedInput }) {
+                  selectedInput == "both" || microphoneOptions.contains(where: { $0.uid == selectedInput || "stereo:" + $0.uid == selectedInput }) {
             awaitingInputReturn = false
             resumeRecommended = true
             resumeAutomaticallyIfReady()
@@ -378,7 +414,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private func selectMicrophone(_ id: String) {
         guard state == "idle" || state == "paused" else { return }
         if id == "system" { UserDefaults.standard.removeObject(forKey: "visitMicrophone") }
-        else if microphoneOptions.contains(where: { $0.uid == id }) { UserDefaults.standard.set(id, forKey: "visitMicrophone") }
+        else if id == "both" || microphoneOptions.contains(where: { $0.uid == id || "stereo:" + $0.uid == id }) {
+            UserDefaults.standard.set(id, forKey: "visitMicrophone")
+        }
         awaitingInputReturn = false
     }
 
@@ -491,16 +529,24 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 }
                 return [
                     "id": visit.id, "startedAt": visit.startedAt, "endedAt": visit.endedAt as Any? ?? NSNull(),
-                    "interrupted": visit.interrupted, "segments": clips,
+                    "interrupted": visit.interrupted, "segments": clips, "mixed": visit.mixed == true,
                     "transcriptModel": visit.transcriptModel?.rawValue as Any? ?? NSNull(),
                 ]
             }
             let micOptions: [[String: Any]] = microphoneOptions.map { port in
-                ["id": port.uid, "name": port.portName, "receiver": DualMicProbe.isReceiver(port)]
+                ["id": port.uid, "name": port.portName, "receiver": DualMicProbe.isReceiver(port), "channels": port.channels?.count ?? 0]
             }
             let activeMic = state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil
-            let microphones: [String: Any] = ["selected": selectedInput ?? "system", "options": micOptions,
-                                               "active": activeMic as Any? ?? NSNull()]
+            let inputLabels = visits.first(where: { $0.id == activeId })?.inputLabels ?? []
+            let inputNames = capture?.inputNames ?? []
+            let levels = capture?.levels() ?? []
+            let live: [[String: Any]] = inputNames.enumerated().map { index, name in
+                let label = inputLabels.indices.contains(index) ? inputLabels[index] : ""
+                return ["name": name, "label": label, "level": levels.indices.contains(index) ? levels[index] : 0]
+            }
+            var microphones: [String: Any] = ["selected": selectedInput ?? "system", "options": micOptions,
+                                              "active": activeMic as Any? ?? NSNull(), "live": live]
+            if #available(iOS 26.2, *) { microphones["both"] = true }
             let jobs: [[String: Any]] = visits.compactMap { visit in
                 visit.upgrade.map { $0.snapshot(visit, running: upgradeRunning == $0.id) }
             }
@@ -521,6 +567,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             value["error"] = (errorMessage ?? interruptionNotice) as Any? ?? NSNull()
             value["retentionDays"] = settingsDays
             value["playingId"] = playingId as Any? ?? NSNull()
+            value["playingVisitId"] = playingVisitId as Any? ?? NSNull()
             value["visits"] = rows
         }
         guard let bytes = try? JSONSerialization.data(withJSONObject: value),
@@ -566,7 +613,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             switch name {
             case "lock": lock()
             case "start", "startManual":
-                if state == "idle" { setAutoResume(name == "start"); requestStart() }
+                if state == "idle" {
+                    setAutoResume(name == "start")
+                    pendingInputLabels = (try? JSONDecoder().decode([String].self, from: Data(argument.utf8)))?
+                        .prefix(2).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48)) }
+                    requestStart()
+                }
             case "enableAutoResume", "disableAutoResume": setAutoResume(name == "enableAutoResume")
             case "listMics": listMicrophones()
             case "selectMic": selectMicrophone(argument)
@@ -595,7 +647,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                     UserDefaults.standard.set(Int(id), forKey: "retentionDays")
                     expire()
                 }
-            case "replay": if let id { try replay(id) }
+            case "replay": if let id { stopPlayback(); try replay(id) }
+            case "replayVisit": if let id { try replayVisit(id) }
             case "stopPlayback": stopPlayback()
             case "copy", "copyPlain": if let id { copy(id, plain: name == "copyPlain") }
             case "sendDesktop": if let id { scan(id) }
@@ -637,9 +690,11 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         stopPlayback()
         errorMessage = nil
         interruptionNotice = nil
-        let visit = PhoneVisit(
+        var visit = PhoneVisit(
             id: allocateId(), transferId: UUID(), startedAt: Int64(Date.now.timeIntervalSince1970 * 1_000)
         )
+        visit.inputLabels = pendingInputLabels
+        pendingInputLabels = nil
         do {
             try vault.save(visit)
             visits.append(visit)
@@ -656,22 +711,23 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     private func resume() throws {
         guard state == "paused", let id = activeId,
+              !hasActiveCall,
               let vad = Bundle.main.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin")
         else { throw VisitFailure.unavailable }
-        let candidate = try SpeechCapture(vad: vad) { [weak self] clips in
+        let input = selectedInput
+        let candidate = try SpeechCapture(vad: vad, choice: input ?? "system") { [weak self] clips in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.record(clips, visitId: id, base: self.captureOffset)
             }
         } onFailure: { [weak self] in
-            DispatchQueue.main.async { self?.finish(interrupted: true) }
+            DispatchQueue.main.async { self?.pause(afterInterruption: true) }
         }
-        let input = selectedInput
         state = "starting"
         startingCapture = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await candidate.start(preferredInput: input)
+                try await candidate.start()
                 self.captureOffset = self.elapsed
                 self.capture = candidate
                 self.state = "recording"
@@ -679,27 +735,40 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 self.awaitingInterruptionEnd = false
                 self.resumeRecommended = false
                 self.awaitingInputReturn = false
+                self.callResumeRetries = 0
             } catch {
                 self.state = "paused"
-                self.interruptionNotice = input == nil
+                self.interruptionNotice = (error as? RouteError)?.message ?? (input == nil
                     ? "The microphone is unavailable. Tap Resume when you’re ready."
-                    : "The selected microphone is unavailable. Reconnect it or choose another microphone."
+                    : "The selected microphone is unavailable. Reconnect it or choose another microphone.")
+                if !Task.isCancelled && self.callResumeRetries > 0 {
+                    self.callResumeRetries -= 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { [weak self] in
+                        guard let self, self.activeId == id, self.state == "paused", self.autoResume,
+                              !self.hasActiveCall, !self.awaitingInterruptionEnd else { return }
+                        self.resumeRecommended = true
+                        self.resumeAutomaticallyIfReady()
+                    }
+                }
             }
             self.startingCapture = nil
             if let stop = self.stopDuringStart {
                 self.stopDuringStart = nil
                 self.finish(interrupted: stop)
+            } else if Task.isCancelled {
+                self.resumeAutomaticallyIfReady()
             }
             self.publish()
         }
     }
 
-    private func record(_ clips: [(Int64, Int64, Data)], visitId: Int64, base: Int64) {
+    private func record(_ clips: [PhoneCaptureClip], visitId: Int64, base: Int64) {
         guard let vault, let index = visits.firstIndex(where: { $0.id == visitId && $0.endedAt == nil }) else { return }
         do {
-            for (offset, duration, opus) in clips {
-                let clip = PhoneSegment(id: allocateId(), offsetMs: base + offset, durationMs: duration)
-                visits[index] = try vault.append(clip, opus: opus, visit: visits[index])
+            for audio in clips {
+                var clip = PhoneSegment(id: allocateId(), offsetMs: base + audio.offset, durationMs: audio.duration)
+                if !audio.stems.isEmpty { clip.hasStems = true }
+                visits[index] = try vault.append(clip, audio: audio, visit: visits[index])
             }
             kick()
         } catch {
@@ -766,6 +835,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.awaitingInterruptionEnd = false
             self.resumeRecommended = false
             self.awaitingInputReturn = false
+            self.interruptedByCall = false
+            self.callResumeRetries = 0
             self.kick()
             self.publish()
             self.endAudioSave()
@@ -1050,7 +1121,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
               let clip = visit.segments.first(where: { $0.id == id }),
               let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
         else { throw VisitFailure.invalid }
-        stopPlayback()
+        releasePlayback()
         let data = try vault.audio(clip, visit: visit)
         let output = NativeOutput()
         let decoded = data.withUnsafeBytes { bytes in
@@ -1076,14 +1147,36 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak node] _ in
             DispatchQueue.main.async {
                 guard let self, let node, self.playback?.1 === node else { return }
-                self.stopPlayback()
+                if let next = self.playbackQueue.popFirst() {
+                    do { try self.replay(next) }
+                    catch { self.stopPlayback(); self.lastMessage = "Couldn’t play the rest of this visit." }
+                } else {
+                    self.stopPlayback()
+                }
                 self.publish()
             }
         }
         node.play()
     }
 
+    private func replayVisit(_ id: Int64) throws {
+        guard let visit = visits.first(where: { $0.id == id && $0.endedAt != nil }), let first = visit.segments.first else {
+            throw VisitFailure.invalid
+        }
+        stopPlayback()
+        playingVisitId = id
+        playbackQueue = visit.segments.map(\.id).dropFirst()
+        do { try replay(first.id) }
+        catch { stopPlayback(); throw error }
+    }
+
     private func stopPlayback() {
+        playbackQueue = []
+        playingVisitId = nil
+        releasePlayback()
+    }
+
+    private func releasePlayback() {
         guard let (engine, node) = playback else { return }
         playback = nil
         playingId = nil
