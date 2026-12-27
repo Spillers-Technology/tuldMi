@@ -12,7 +12,7 @@ All notable changes to tuldMi are documented here. Format: [Keep a Changelog](ht
 
 ## [0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) — 2026-12-27
 
-- Choose a signed CPU or Vulkan installer for Windows 11 x64. Both installers include
+- Choose a signed CPU or Vulkan installer for Windows 11 x64 with AVX2. Both installers include
   the desktop application, speaker helper and MCP server.
 - Pair with a phone and import saved visits over the local network.
 - [Back up the closed library](docs/PRIVACY.md#upgrading-and-keeping-access) before the

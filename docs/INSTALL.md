@@ -6,7 +6,7 @@ title: Install and first run
 
 For Android, see the [current signed APK and phone setup instructions](android.html). For iPhone, see the [developer archive](phone-link.html#iphone).
 
-tuldMi runs on **Windows 11 (x64)** and, as a preview, on **macOS 15.4 or later on Apple Silicon and Intel**.
+tuldMi runs on **Windows 11 (x64 with AVX2)** and, as a preview, on **macOS 15.4 or later on Apple Silicon and Intel**.
 Windows 10 is unverified: it should work, but it hasn't been tested.
 For the Debian 12 x64 source preview, see [Linux](#linux).
 
@@ -24,6 +24,9 @@ accounts or moving a library.
 [Windows 0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) includes Phone Link and encrypts local history under your Windows sign-in.
 **Upgrading?** [Back up your closed library](#before-upgrading-an-existing-desktop-library) first.
 Install over the previous version using the same Windows account.
+
+Both Windows installers need an **AVX2-capable processor** for local transcription.
+In a VM, check that the guest can use AVX2. AVX-512 is unnecessary.
 
 | Download for Windows 11 x64 | Choose this installer if… | Verify |
 |---|---|---|
