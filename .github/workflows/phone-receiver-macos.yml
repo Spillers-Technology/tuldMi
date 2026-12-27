@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   receiver:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -25,19 +25,19 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: x86_64-apple-darwin
       - run: npm ci --no-audit --no-fund
       - name: Build an isolated desktop receiver
         run: |
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          npx tauri build --ci --target aarch64-apple-darwin --bundles app \
+          npx tauri build --ci --target x86_64-apple-darwin --bundles app \
             --config '{"identifier":"com.spillerstech.tuldmi.phonelink","productName":"tuldMi Phone Link"}' -- --no-default-features --locked
-          app="target/aarch64-apple-darwin/release/bundle/macos/tuldMi Phone Link.app"
+          app="target/x86_64-apple-darwin/release/bundle/macos/tuldMi Phone Link.app"
           codesign --verify --deep --strict "$app"
           plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/tuldMi-Phone-Link.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: tuldMi-macos-phone-receiver
+          name: tuldMi-macos-intel-phone-receiver
           path: ${{ runner.temp }}/tuldMi-Phone-Link.zip
           retention-days: 2
