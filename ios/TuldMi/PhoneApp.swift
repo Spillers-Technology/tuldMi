@@ -315,11 +315,13 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         switch type {
         case .began:
             if dualMicProbe.busy { dualMicProbe.clear(); publishMicTest() }
-            guard state == "recording" || state == "stopping" && interruptionNotice != nil else { return }
+            guard state == "recording" || state == "starting" ||
+                  (state == "stopping" || state == "paused") && interruptionNotice != nil else { return }
             if hasActiveCall { interruptedByCall = autoResume }
             awaitingInterruptionEnd = autoResume
             resumeRecommended = false
-            pause(afterInterruption: true)
+            if state == "starting" { startingCapture?.cancel() }
+            else { pause(afterInterruption: true) }
         case .ended:
             guard awaitingInterruptionEnd else { return }
             awaitingInterruptionEnd = false
@@ -333,7 +335,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
         if !call.hasEnded {
             if dualMicProbe.busy { dualMicProbe.clear(); publishMicTest() }
-            guard state == "recording" || state == "starting" || state == "stopping" && interruptionNotice != nil else { return }
+            guard state == "recording" || state == "starting" ||
+                  state == "stopping" && interruptionNotice != nil ||
+                  state == "paused" && awaitingInterruptionEnd else { return }
             interruptedByCall = autoResume
             awaitingInterruptionEnd = autoResume
             resumeRecommended = false
