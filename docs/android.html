@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Download tuldMi for Android · 0.1.0 preview</title>
-  <meta name="description" content="Try a fictional visit with a signed Android APK for ARM64 phones. Record microphone audio, transcribe in English offline and review the transcript. Synthetic data only.">
+  <title>Download tuldMi for Android · 0.4.0</title>
+  <meta name="description" content="Get the signed tuldMi APK for Android. Choose a microphone, transcribe visits offline and send saved visits to your Mac.">
   <link rel="canonical" href="https://spillerstech.us/tuldMi/android.html">
   <link rel="icon" href="assets/tuldmi.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
@@ -15,44 +15,43 @@
     <div class="wrap header-in">
       <a class="brand" href="./" aria-label="tuldMi home"><img src="assets/tuldmi.svg" alt="" width="26" height="26">tuldMi</a>
       <nav aria-label="Main navigation">
-        <a class="hide-sm" href="./#download">Desktop downloads</a>
+        <a class="hide-sm" href="phone-link.html">iPhone and Mac</a>
         <a href="guide.html">Docs</a>
-        <a class="nav-cta" href="https://github.com/Spillers-Technology/tuldMi/releases/tag/android-preview-0.1.0-20261226">Release notes <span aria-hidden="true">&#8599;</span></a>
+        <a class="nav-cta" href="https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227">Release notes <span aria-hidden="true">&#8599;</span></a>
       </nav>
     </div>
   </header>
   <main id="main" class="hero">
     <div class="wrap hero-head">
-      <p class="eyebrow">Engineering preview &middot; 0.1.0 &middot; Build 1</p>
+      <p class="eyebrow">Android 0.4.0 &middot; Build 4</p>
       <h1>tuldMi for <em>Android.</em></h1>
     </div>
     <div class="wrap install">
       <section aria-label="Android APK download">
-        <p class="lead">Record a practice visit with your phone&rsquo;s microphone. Review the transcript, replay a clip or copy the whole visit. After a one-time English model download, you can work offline.</p>
-        <div class="consent" role="note">
-          <p><strong>Synthetic data only.</strong> Use fictional details and get everyone&rsquo;s permission. Never record real clients. Installation, screen-off recording and privacy controls still need testing on a physical phone.</p>
-        </div>
+        <p class="lead">Choose your microphone, record a visit and find your words again. After downloading a model, you can transcribe, search and replay visits offline.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/Spillers-Technology/tuldMi/releases/download/android-preview-0.1.0-20261226/tuldMi-0.1.0-arm64-preview.apk">Download signed APK <span aria-hidden="true">&darr;</span></a>
-          <a class="button ghost" href="https://github.com/Spillers-Technology/tuldMi/releases/download/android-preview-0.1.0-20261226/tuldMi-0.1.0-arm64-preview.apk.sha256">SHA-256 checksum</a>
+          <a class="button primary" href="https://github.com/Spillers-Technology/tuldMi/releases/download/mobile-downloads-20261227/tuldMi-0.4.0-android-arm64.apk">Download Android APK <span aria-hidden="true">&darr;</span></a>
+          <a class="button ghost" href="https://github.com/Spillers-Technology/tuldMi/releases/download/mobile-downloads-20261227/tuldMi-0.4.0-android-arm64.apk.sha256">SHA-256 checksum</a>
         </div>
-        <p class="muted">Android 10 or newer &middot; ARM64 &middot; 25.2 MB</p>
+        <p class="muted">Android 10 or newer &middot; ARM64 &middot; 28 MB</p>
+        <p>The APK uses the same package and signing key as Phone Link 0.3.0. Open it over that installation without uninstalling first. The earlier Android previews use separate app IDs and keep their own visits.</p>
+        <p>Recording while locked, offline search, clipboard contents and reboot persistence passed on an Android 14 VM. Physical phone upgrades and simultaneous microphone support still need hardware verification.</p>
         <details class="fineprint">
           <summary>Verify the APK before installing</summary>
           <p>Compare the file&rsquo;s SHA-256 with the checksum below. If they differ, discard the file.</p>
-          <code>d16fbe2b1efdd5351e31a719003948acfefdb225bf3ac833b30e08f2b0a3ece4</code>
-          <p>Package <code>us.spillerstech.tuldmi</code></p>
+          <code>2341cfb5b4ad6fba14076c5fc998ec65ff733b7d1fbb66024fa4df49aff5b7af</code>
+          <p>Package <code>us.spillerstech.tuldmi.phonelink</code></p>
         </details>
       </section>
       <section class="install-side" aria-labelledby="setup">
-        <h2 id="setup">Try a fictional visit</h2>
+        <h2 id="setup">Record your first visit</h2>
         <ol class="install-steps">
           <li><h3>Install and unlock</h3><p>Set a secure screen lock and update Android System WebView. Open the verified APK. If asked, allow installation from the app opening the file, then revoke that permission afterward.</p></li>
-          <li><h3>Download the English model</h3><p>Open <em>tuldMi Preview</em>, choose <em>Unlock visits</em> and tap <em>Download model</em>. Keep the app open until Whisper Tiny English (about 75 MiB) is ready.</p></li>
-          <li><h3>Record a short test</h3><p>Choose <em>New visit</em> and allow microphone access and notifications. Wait for <em>Recording</em>, then say &ldquo;Our practice meeting is Thursday at two.&rdquo; Tap <em>Stop visit</em>. Locking the app leaves recording active.</p></li>
-          <li><h3>Check the result</h3><p>Search for &ldquo;Thursday&rdquo;, play the clip and check the transcript. <em>Copy whole visit</em> puts it on the system clipboard, where other apps may read it. Clear the clipboard after use.</p></li>
+          <li><h3>Download the English model</h3><p>Open <em>tuldMi</em>, choose <em>Unlock visits</em> and tap <em>Download model</em>. Keep the app open until it says <em>Ready offline</em>.</p></li>
+          <li><h3>Choose your microphone</h3><p>Open <em>New visit</em> and allow microphone access and notifications. The picker shows your available inputs. On compatible hardware it also offers <em>Both mics</em> or <em>Both channels</em>.</p></li>
+          <li><h3>Find or share a visit</h3><p>After stopping, search the transcript, play the visit or copy it to the system clipboard. To bring it to your Mac, open <em>Send to desktop</em> and scan the QR code from the <a href="phone-link.html">Mac app</a>.</p></li>
         </ol>
-        <p class="fineprint"><a href="https://github.com/Spillers-Technology/tuldMi/blob/android-preview-0.1.0-20261226/mobile/README.md">Full guide and limitations</a> &middot; <a href="https://github.com/Spillers-Technology/tuldMi/blob/android-preview-0.1.0-20261226/mobile/PHONE-TEST.md">Phone test checklist</a></p>
+        <p class="fineprint"><a href="https://github.com/Spillers-Technology/tuldMi/blob/mobile-downloads-20261227/mobile/README.md">Full guide and limitations</a> &middot; <a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/android-preview-0.1.0-20261226">Original Android preview</a></p>
       </section>
     </div>
   </main>

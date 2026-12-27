@@ -10,7 +10,8 @@ searchable, playable timeline of what was said.
 
 ## Using tuldMi
 
-- [Android APK preview](android.html) for fictional conversations on ARM64 phones running Android 10 or newer.
+- [Android downloads and setup](android.html) for ARM64 phones running Android 10 or newer.
+- [Mac Phone Link and iPhone developer archive](phone-link.html).
 - [Install and first run](INSTALL.md): download, verify the signature, and the seven-step setup.
 - [Privacy](PRIVACY.md): what is captured, where it is stored, what never leaves your computer,
   and what v0.1 does not protect yet.
