@@ -62,7 +62,7 @@ jobs:
           CARGO_TARGET_DIR: C:/tm-build
           CMAKE_GENERATOR: Ninja
         run: "cargo test --locked -p tuldmi-engine --no-default-features --lib storage::"
-      - name: Build desktop helpers
+      - name: Build speaker worker
         timeout-minutes: 45
         env:
           CARGO_TARGET_DIR: C:/tm-build
@@ -127,7 +127,6 @@ jobs:
           $stage = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'unsigned-windows')
           Copy-Item -LiteralPath @(
               'C:/tm-build/release/tuldmi.exe'
-              'src-tauri/binaries/tuldmi-mcp-x86_64-pc-windows-msvc.exe'
               'src-tauri/binaries/tuldmi-speakers-x86_64-pc-windows-msvc.exe'
           ) -Destination $stage.FullName
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -158,12 +157,17 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
           New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
           Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
-          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
-              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
-          }
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi-speakers-x86_64-pc-windows-msvc.exe') -Destination src-tauri/binaries
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/release.ps1 -BundleOnly -CpuOnly:($env:WINDOWS_VARIANT -eq 'cpu') -TargetDir C:/tm-build
+      - name: Provide Vulkan loader for the installed desktop executable
+        if: ${{ !inputs.cpu_only }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:SystemRoot/System32/vulkan-1.dll")) {
+              choco install vulkan-sdk --version=1.4.363.1 -y --no-progress
+          }
       - name: Verify unsigned x64 preview installation
         shell: pwsh
         run: |
@@ -209,9 +213,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
           New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
           Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
-          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
-              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
-          }
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi-speakers-x86_64-pc-windows-msvc.exe') -Destination src-tauri/binaries
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Install pinned Azure Artifact Signing client
         timeout-minutes: 5
@@ -272,6 +274,13 @@ jobs:
         with:
           name: windows-signed-verification-input
           path: ${{ runner.temp }}/signed-windows
+      - name: Provide Vulkan loader for the installed desktop executable
+        if: ${{ !inputs.cpu_only }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:SystemRoot/System32/vulkan-1.dll")) {
+              choco install vulkan-sdk --version=1.4.363.1 -y --no-progress
+          }
       - name: Verify signed x64 installation
         shell: pwsh
         env:

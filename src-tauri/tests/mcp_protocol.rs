@@ -1,4 +1,4 @@
-//! The contract over a real transport: the built `tuldmi-mcp` binary on a synthetic history,
+//! The contract over a real transport: the desktop binary in `mcp` mode on a synthetic history,
 //! spoken to over its stdin/stdout like an MCP client would. A headless Mac
 //! can use a second process with the test driver's Keychain identity for
 //! encrypted fixtures. The interactive cross-app grant is a device test.
@@ -81,7 +81,7 @@ struct Client {
 fn fixture_server() {
     let Some(dir) = std::env::var_os("TULDMI_MCP_FIXTURE_DIR") else { return };
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_target(false).init();
-    let server = tuldmi_mcp::McpServer::new(dir.into(), tuldmi_mcp::sibling_app(), env!("CARGO_PKG_VERSION"));
+    let server = tuldmi_mcp::McpServer::new(dir.into(), Some(env!("CARGO_BIN_EXE_tuldmi").into()), env!("CARGO_PKG_VERSION"));
     let mut out = std::io::stdout().lock();
     writeln!(out, "fixture-ready").unwrap();
     out.flush().unwrap();
@@ -99,8 +99,8 @@ impl Client {
                 .env("TULDMI_MCP_FIXTURE_DIR", dir);
             cmd
         } else {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tuldmi-mcp"));
-            cmd.arg("--data-dir").arg(dir);
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tuldmi"));
+            cmd.args(["mcp", "--data-dir"]).arg(dir);
             cmd
         };
         let mut child = command
@@ -374,4 +374,36 @@ fn a_conversation_longer_than_the_window_says_it_may_go_on() {
     assert!(conversation["structuredContent"]["conversation"]["events"].as_array().unwrap().len() < 211);
     assert_eq!(conversation["structuredContent"]["truncated"], true);
     c.finish();
+}
+
+#[test]
+fn malformed_mcp_arguments_never_fall_through_to_the_desktop() {
+    for flag in ["--data-dir", "--unknown", "--pause"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tuldmi"))
+            .args(["mcp", flag])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn access_and_recording_limits_are_enforced_while_connected() {
+    let h = history();
+    set(h.dir.path(), on(true, true));
+    let mut client = Client::ready(h.dir.path());
+    assert!(client.tools().contains(&"get_audio".into()));
+    assert!(client.tools().contains(&"pause_recording".into()));
+    // A synthetic --data-dir must never target a real desktop.
+    let pause = client.call("pause_recording", json!({}));
+    assert_eq!(pause["isError"], true);
+    assert!(pause["content"][0]["text"].as_str().unwrap().contains("own history"));
+    assert!(!client.tools().contains(&"resume_recording".into()));
+
+    set(h.dir.path(), on(false, false));
+    assert_eq!(client.call("get_audio", json!({"id": h.remote}))["isError"], true);
+    assert_eq!(client.call("get_event", json!({"id": h.remote}))["isError"], true);
+    assert!(!client.tools().contains(&"get_audio".into()));
+    client.finish();
 }

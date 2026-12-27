@@ -21,6 +21,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tuldmi-engine.workspace = true
+tuldmi-mcp = { path = "../crates/mcp" }
 tuldmi-phone-link = { path = "../crates/phone-link" }
 tokio = { version = "1", features = ["sync"] }
 serde.workspace = true
@@ -39,3 +40,8 @@ parking_lot = "0.12"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
+
+[dev-dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tempfile = "3"

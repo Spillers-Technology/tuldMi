@@ -2,6 +2,12 @@
 
 All notable changes to tuldMi are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## Unreleased
+
+- Launch the assistant server with `tuldmi mcp` from the desktop executable. After upgrading,
+  [update the command in existing assistant connections](docs/mcp.md#connect-your-assistant).
+  The speaker worker remains separate and existing privacy settings still apply.
+
 ## [Phone Link downloads](https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227) — 2026-12-27
 
 - Android 0.4.0 and iPhone 0.2.0 build 6 add microphone selection, saved two-input visits

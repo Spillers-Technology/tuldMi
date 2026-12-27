@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// Everything that ships: the app and both sidecars installed beside it.
+// Everything that ships: the desktop app, its libraries and the speaker worker.
 const ROOT_CRATES = ['tuldmi', 'tuldmi-engine', 'tuldmi-mcp', 'tuldmi-speakers'];
 const FLAG_RE = /GPL|MPL|EPL|CDDL|SSPL|BUSL|commercial/i;
 const MISSING = '(missing)';

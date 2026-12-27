@@ -268,10 +268,10 @@ pub fn sidecar(name: &str) -> Option<std::path::PathBuf> {
         .filter(|p| p.is_file())
 }
 
-/// The `tuldmi-mcp` executable installed next to the app, if any.
+/// The executable for the assistant client. Pass `mcp` as a separate argument.
 #[tauri::command]
 pub async fn mcp_server_path() -> Res<Option<String>> {
-    Ok(sidecar("tuldmi-mcp").map(|p| p.to_string_lossy().into_owned()))
+    Ok(std::env::current_exe().ok().and_then(|p| p.into_os_string().into_string().ok()))
 }
 
 #[tauri::command]

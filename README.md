@@ -52,9 +52,9 @@ offloads queued speech to OpenAI or your own authenticated service.
 - **Tray-first**: recording state always visible, pause/resume from the tray or a global
   shortcut (default **Ctrl+Shift+`**, **⌥⌘`** on a Mac), closing the window keeps listening (and tells you so).
 - **Export** to Markdown or JSON. Delete one event, its audio, or everything.
-- **AI assistants (MCP), off by default**: `tuldmi-mcp` lets Claude, Cursor, Codex and other MCP
-  clients search and read your transcripts over stdio, read-only. Your side only and the last 30
-  days unless you widen it; the other side of calls and audio are separate opt-ins. See
+- **AI assistants (MCP), off by default**. Claude, Cursor, Codex and other MCP clients can
+  search and read transcripts over stdio. Access starts with the last 30 days of microphone
+  transcripts, including single-input phone imports. Remote and audio require separate opt-ins. See
   [docs/mcp.md](docs/mcp.md).
 
 The desktop timeline measures rows as they come into view. It keeps a small buffer above

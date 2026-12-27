@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Builds the sidecars that ship beside the app (release) and puts them where Tauri's externalBin
 // expects them: src-tauri/binaries/<name>-<target triple>[.exe].
-//   - tuldmi-mcp       the MCP server (docs/design/mcp.md)
 //   - tuldmi-speakers  the speaker-separation worker (docs/design/speakers.md); first fetches
 //                      sherpa-onnx's pinned, hash-checked libraries (scripts/sherpa-libs.mjs)
 // Run before `tauri build --config src-tauri/tauri.bundle.conf.json` (scripts/release.ps1 and
@@ -22,7 +21,7 @@ if (!target) throw new Error("could not determine the target triple");
 
 execFileSync(process.execPath, [join(root, "scripts", "sherpa-libs.mjs")], { cwd: root, stdio: "inherit" });
 
-const sidecars = ["tuldmi-mcp", "tuldmi-speakers"];
+const sidecars = ["tuldmi-speakers"];
 const args = ["build", ...(debug ? [] : ["--release"]), "--locked", ...sidecars.flatMap((p) => ["-p", p])];
 if (explicitTarget) args.push("--target", target);
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });

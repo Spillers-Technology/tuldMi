@@ -103,7 +103,7 @@ jobs:
           path: scratch/gpu-validation/*.txt
           if-no-files-found: warn
           retention-days: 14
-      - name: Bundle (app + dmg, ad-hoc signed, with tuldmi-mcp and tuldmi-speakers)
+      - name: Bundle (app + dmg, ad-hoc signed, with built-in MCP and tuldmi-speakers)
         run: |
           node scripts/build-sidecars.mjs aarch64-apple-darwin
           npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.bundle.conf.json
@@ -134,16 +134,9 @@ jobs:
           # Framework linkage and embedded shader source must survive app bundling.
           otool -L "$exe" | grep '/Metal.framework/' > /dev/null
           otool -l "$exe" | grep '__ggml_metallib' > /dev/null
-          # tuldmi-mcp finds the app as its sibling `tuldmi`, and must run on its own.
           test "$(basename "$exe")" = tuldmi
-          mcp="$app/Contents/MacOS/tuldmi-mcp"
-          test -x "$mcp"
-          lipo -archs "$mcp" | grep -qx arm64
-          codesign --verify --strict --verbose=2 "$mcp"
-          test "$("$mcp" --version)" = "tuldmi-mcp $v"
-          if otool -L "$mcp" | tail -n +2 | grep -v -E '^\s+(/System/Library/|/usr/lib/)'; then
-            echo "tuldmi-mcp links a non-system library"; exit 1
-          fi
+          test ! -e "$app/Contents/MacOS/tuldmi-mcp"
+          test "$("$exe" mcp --version)" = "tuldmi mcp $v"
           # The speaker worker (sherpa-onnx, statically linked, no TTS/espeak-ng).
           spk="$app/Contents/MacOS/tuldmi-speakers"
           test -x "$spk"

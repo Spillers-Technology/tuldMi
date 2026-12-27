@@ -162,7 +162,7 @@ pub fn is_exiting() -> bool {
     EXITING.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// `tuldmi --pause` (what `tuldmi-mcp`'s `pause_recording` runs): a running tuldMi gets the
+/// `tuldmi --pause` (what `tuldmi mcp`'s `pause_recording` runs): a running tuldMi gets the
 /// argument through the single-instance plugin and pauses; that process then exits 0.
 pub const PAUSE_ARG: &str = "--pause";
 /// Exit code of `tuldmi --pause` when no tuldMi was running: nothing is started.

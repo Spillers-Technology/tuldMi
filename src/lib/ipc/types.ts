@@ -215,7 +215,7 @@ export interface Settings {
   /** Tauri accelerator string. */
   pauseShortcut: string;
   theme: Theme;
-  /** What AI assistants may read through tuldmi-mcp. Off by default. */
+  /** What AI assistants may read through tuldmi mcp. Off by default. */
   mcp: McpSettings;
   /** Separate remote speakers (needs the two speaker models). Off by default. */
   speakersEnabled: boolean;

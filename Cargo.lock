@@ -5648,6 +5648,8 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "tuldmi"
 version = "0.8.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "parking_lot",
  "serde",
  "serde_json",
@@ -5658,11 +5660,13 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
  "tuldmi-engine",
+ "tuldmi-mcp",
  "tuldmi-phone-link",
  "uuid",
 ]
@@ -5709,9 +5713,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "serde_json",
- "tempfile",
  "tracing",
- "tracing-subscriber",
  "tuldmi-engine",
  "uuid",
 ]

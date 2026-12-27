@@ -215,7 +215,7 @@ impl Store {
         })
     }
 
-    /// A read-only view of an existing history, for another process (`tuldmi-mcp`) while the
+    /// A read-only view of an existing history, for another process (`tuldmi mcp`) while the
     /// app may be running. Never migrates or writes the database: a schema newer or older than
     /// this engine is refused, and a missing database is an error rather than created.
     pub fn open_read_only(data_dir: &Path) -> Result<Store> {

@@ -441,9 +441,10 @@ function useMcpServerPath() {
   return path;
 }
 
-/** A shell argument, quoted when it needs it. */
+// Emit a single literal argument in PowerShell on Windows and POSIX shells elsewhere.
 function quoted(path: string) {
-  return /[\s"'$`&()]/.test(path) ? `"${path.replace(/"/g, '\\"')}"` : path;
+  const apostrophe = /^(?:[A-Za-z]:\\|\\\\)/.test(path) ? "''" : "'\\''";
+  return "'" + path.replaceAll("'", apostrophe) + "'";
 }
 
 function AssistantsGroup() {
@@ -455,7 +456,7 @@ function AssistantsGroup() {
   if (!settings) return null;
   const mcp: McpSettings = { ...DEFAULT_MCP, ...settings.mcp };
   const set = (p: Partial<McpSettings>) => save({ mcp: { ...mcp, ...p } });
-  const command = path ? `claude mcp add tuldmi -- ${quoted(path)}` : null;
+  const command = path ? `claude mcp add tuldmi -- ${quoted(path)} mcp` : null;
   const copy = async () => {
     if (!command) return;
     try {
@@ -484,7 +485,7 @@ function AssistantsGroup() {
         >
           <Switch id="mcp-enabled" label="Let AI assistants read your history" checked={mcp.enabled} onCheckedChange={(v) => (v ? setConfirm("enable") : void set({ enabled: false, includeRemote: false, allowAudio: false }))} />
         </Row>
-        <Row label="Include the other side (Remote)" htmlFor="mcp-remote" description="Off: assistants see only what your microphone heard. Remote is other people's words.">
+        <Row label="Include the other side (Remote)" htmlFor="mcp-remote" description="This adds system audio transcripts and mixed phone conversations.">
           <Switch id="mcp-remote" label="Include the other side (Remote)" disabled={!mcp.enabled} checked={mcp.includeRemote} onCheckedChange={(v) => (v ? setConfirm("remote") : void set({ includeRemote: false }))} />
         </Row>
         <Row label="Share audio" htmlFor="mcp-audio" description="Off: transcripts only. On: an assistant can also fetch the recording of an event you kept.">
@@ -501,17 +502,17 @@ function AssistantsGroup() {
               <>
                 <span className="mt-1.5 block select-all break-all rounded-md bg-sunken px-2.5 py-1.5 font-mono text-[12px] text-text">{command}</span>
                 <span className="mt-1.5 block">
-                  For Claude Code. Other clients run the same program; see the{" "}
-                  <a className="font-medium text-accent-text hover:underline" href="https://spilloid.github.io/tuldMi/mcp.html" target="_blank" rel="noreferrer">
+                  For Claude Code. In other clients, use the app path as the command and <code>mcp</code> as its first argument. See the{" "}
+                  <a className="font-medium text-accent-text hover:underline" href="https://spillerstech.us/tuldMi/mcp.html" target="_blank" rel="noreferrer">
                     setup guide
                   </a>
                   .
                 </span>
               </>
             ) : path === null ? (
-              "This build doesn't include tuldmi-mcp (it ships with the installer and the Mac app)."
+              "Open the desktop app to copy its MCP command."
             ) : (
-              "Looking for tuldmi-mcp…"
+              "Finding the application path…"
             )
           }
         >
@@ -538,7 +539,7 @@ function AssistantsGroup() {
           </li>
           <li className="flex gap-2">
             <Check size={14} className="mt-0.5 shrink-0 text-success" aria-hidden />
-            <span>Only your side (Me) and {mcp.maxAgeDays ? `the last ${mcp.maxAgeDays} days` : "all of your history"} until you change that here. Audio stays private unless you share it.</span>
+            <span>You’ll share transcripts labelled Me from {mcp.maxAgeDays ? `the last ${mcp.maxAgeDays} days` : "all of your history"}. This includes your microphone and single-input phone imports. Both can contain other voices. Get permission before sharing. Audio stays private unless you share it.</span>
           </li>
           <li className="flex gap-2">
             <Check size={14} className="mt-0.5 shrink-0 text-success" aria-hidden />
@@ -552,7 +553,7 @@ function AssistantsGroup() {
           <Button
             variant="primary"
             onClick={async () => {
-              // Always start from what the dialog promises: your side only, no audio.
+              // Always start from what the dialog promises: Me only, no audio.
               if (await set({ enabled: true, includeRemote: false, allowAudio: false })) setConfirm(null);
             }}
           >
@@ -565,7 +566,7 @@ function AssistantsGroup() {
         open={confirm === "remote"}
         onOpenChange={(v) => !v && setConfirm(null)}
         title="Share the other side of your calls?"
-        description="Remote is everything your computer played: usually other people talking. Their words would go to your assistant's AI provider too."
+        description="This adds transcripts of what your computer played and mixed phone conversations. Other people’s words would go to your assistant’s AI provider too."
       >
         <p className="mt-3 text-sm text-muted">Only do this if the people you record have agreed to it, the same responsibility as recording them.</p>
         <div className="mt-5 flex justify-end gap-2">

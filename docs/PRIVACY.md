@@ -41,11 +41,13 @@ Settings → Privacy & data → *Open data folder* takes you there.
   to Hugging Face (huggingface.co), show the size first, and each file is verified with SHA-256.
 - **AI assistants (MCP), off by default.** If you turn on Settings → Privacy & data → *AI
   assistants*, an assistant you connect (Claude, Cursor, Codex, …) can read your transcripts
-  through `tuldmi-mcp`, and **it sends what it reads to its AI provider**. tuldMi itself still
-  makes no network request; the assistant does. By default it reads only your side (Me) from the
-  last 30 days; the other side of calls (Remote) and audio are separate opt-ins, and Remote is
-  other people's words, so include it only with their agreement. Turning access off takes effect
-  on the assistant's next request, and also turns Remote and audio off. `tuldmi-mcp` logs which
+  through MCP, and **it sends what it reads to its AI provider**. tuldMi itself makes no network
+  request for this. By default the assistant can read the last 30 days of Me transcripts.
+  Me includes microphone recordings and single-input Phone Link imports, both of which may
+  contain other voices. Enabling Remote adds system audio transcripts and mixed phone
+  conversations. Audio requires separate permission. Get people's agreement before sharing.
+  Turning access off takes effect on the assistant's next request and turns Remote and audio
+  off too. The MCP server logs which
   tool ran and how many results, never what was asked or said. Software running as you may also be able to
   request the local keys or read an unlocked session outside MCP. Give that access only to
   software you trust. Details in [the assistant guide](mcp.md).
@@ -122,7 +124,7 @@ the 0.7.0 preview, rely on OS account and disk protection.
 - **Windows** uses [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
   under your Windows account to protect the randomly generated library keys.
 - **macOS** keeps the keys in your login Keychain. Your Mac may ask for permission when
-  tuldMi or its optional assistant helper needs the keys, particularly after an update.
+  the desktop or MCP process needs the keys, particularly after an update.
 - **Linux preview** stores the library keys in the desktop Secret Service. Unlock your
   keyring before starting the app. Retain the keyring and data directory together.
 - **Android alpha** uses [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
@@ -133,7 +135,7 @@ the 0.7.0 preview, rely on OS account and disk protection.
 
 ### Upgrading and keeping access
 
-Quit the old app and its assistant helper first. Keep a protected backup of the closed
+Quit the old app and disconnect any assistants first. Keep a protected backup of the closed
 library until you verify playback and search. The first desktop launch needs space for
 another database and the largest clip. It converts existing recordings and checks the
 encrypted database before replacing the old one. Until that finishes, some original files

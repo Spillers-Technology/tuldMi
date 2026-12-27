@@ -1,19 +1,26 @@
-; NSIS hooks for the tuldMi installer (tauri.conf.json bundle.windows.nsis.installerHooks).
-;
-; tuldmi-mcp.exe is started by AI assistants, not by tuldMi, so closing the app before an
-; upgrade doesn't stop it, and Windows won't let the installer replace a running executable.
-; tuldmi-speakers.exe normally exits with the app; stop a straggler too. An assistant simply
-; starts tuldmi-mcp again on its next request.
-!macro NSIS_HOOK_PREINSTALL
-  nsExec::Exec 'taskkill /F /T /IM tuldmi-mcp.exe'
-  Pop $0
-  nsExec::Exec 'taskkill /F /T /IM tuldmi-speakers.exe'
+; Tauri's built-in main executable check handles both the desktop and the new MCP
+; processes. Stop only workers from this installation, including the former MCP
+; helper on upgrades. Pass the path as data rather than interpolating it in code.
+!macro StopTuldmiWorkers
+  Push $0
+  StrCpy $0 "$INSTDIR"
+  System::Call 'kernel32::SetEnvironmentVariable(t "TULDMI_INSTALL_DIR", t r0) i.r0'
+  ${If} $0 != 0
+    nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-Process -Name tuldmi-mcp,tuldmi-speakers -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and [IO.Path]::GetDirectoryName($$_.Path) -eq $$env:TULDMI_INSTALL_DIR } | Stop-Process -Force"'
+    Pop $0
+    System::Call 'kernel32::SetEnvironmentVariable(t "TULDMI_INSTALL_DIR", p 0)'
+  ${EndIf}
   Pop $0
 !macroend
 
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro StopTuldmiWorkers
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  Delete "$INSTDIR\tuldmi-mcp.exe"
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
-  nsExec::Exec 'taskkill /F /T /IM tuldmi-mcp.exe'
-  Pop $0
-  nsExec::Exec 'taskkill /F /T /IM tuldmi-speakers.exe'
-  Pop $0
+  !insertmacro StopTuldmiWorkers
 !macroend

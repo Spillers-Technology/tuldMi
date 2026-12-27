@@ -1,6 +1,6 @@
-//! `tuldmi-mcp`: what was said, as a Model Context Protocol server (docs/design/mcp.md).
+//! `tuldmi mcp`: what was said, as a Model Context Protocol server (docs/design/mcp.md).
 //!
-//! stdio only: the MCP client starts `tuldmi-mcp` and speaks newline-delimited JSON-RPC 2.0 on its
+//! stdio only: the MCP client starts `tuldmi mcp` and speaks newline-delimited JSON-RPC 2.0 on its
 //! stdin/stdout, so tuldMi opens no socket and makes no network request. Reads go through the
 //! engine's read-only `Store`. What any tool may return is bounded by the ceiling in the stored
 //! settings (`Settings.mcp`), **re-read on every request**, so turning access off in the app takes
@@ -291,12 +291,4 @@ pub fn default_data_dir() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
     }?;
     Some(base.join(ID))
-}
-
-/// The tuldMi app installed next to this binary (same folder on Windows and inside the macOS
-/// bundle's `Contents/MacOS`).
-pub fn sibling_app() -> Option<PathBuf> {
-    let me = std::env::current_exe().ok()?;
-    let app = me.parent()?.join(format!("tuldmi{}", std::env::consts::EXE_SUFFIX));
-    app.is_file().then_some(app)
 }

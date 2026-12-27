@@ -57,12 +57,12 @@ jobs:
           plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
           plutil -extract NSAudioCaptureUsageDescription raw "$app/Contents/Info.plist"
           exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
-          for binary in "$exe" "$app/Contents/MacOS/tuldmi-mcp" "$app/Contents/MacOS/tuldmi-speakers"; do
+          for binary in "$exe" "$app/Contents/MacOS/tuldmi-speakers"; do
             test "$(lipo -archs "$binary")" = x86_64
           done
-          for sidecar in tuldmi-mcp tuldmi-speakers; do
-            test "$("$app/Contents/MacOS/$sidecar" --version)" = "$sidecar $version"
-          done
+          test ! -e "$app/Contents/MacOS/tuldmi-mcp"
+          test "$("$exe" mcp --version)" = "tuldmi mcp $version"
+          test "$("$app/Contents/MacOS/tuldmi-speakers" --version)" = "tuldmi-speakers $version"
           set +e; "$exe" --pause; code=$?; set -e
           test "$code" = 3
           "$exe" > intel-launch.log 2>&1 &

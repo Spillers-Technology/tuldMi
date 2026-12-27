@@ -624,7 +624,7 @@ fn get_status(snapshot: &Snapshot) -> ToolResult {
 }
 
 fn pause(server: &McpServer) -> ToolResult {
-    let app = server.app_exe.as_ref().ok_or("tuldMi's app wasn't found next to tuldmi-mcp, so it can't be paused from here.")?;
+    let app = server.app_exe.as_ref().ok_or("The tuldMi executable could not be located to request a pause.")?;
     // The app acknowledges in its own data folder; with --data-dir elsewhere the answer could
     // never arrive, and the app being paused isn't the history being read.
     let same = |a: &std::path::Path, b: &std::path::Path| match (a.canonicalize(), b.canonicalize()) {
