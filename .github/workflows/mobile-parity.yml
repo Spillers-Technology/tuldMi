@@ -2,6 +2,7 @@ name: Mobile parity
 on:
   push:
     branches: [feat/ios-phone-link]
+    paths: ['Cargo.*', 'crates/**', 'src/**', 'src-tauri/**', 'mobile/web/**']
   workflow_dispatch:
 permissions:
   contents: read

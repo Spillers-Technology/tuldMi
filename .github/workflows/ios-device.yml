@@ -1,0 +1,61 @@
+name: iPhone device archive
+on:
+  push:
+    branches: [feat/ios-phone-link]
+    paths: ['ios/**', 'crates/engine/**', 'crates/phone-link/**', 'mobile/web/**', '.github/workflows/ios-device.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-device-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  archive:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_BUILD_JOBS: 3
+      IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+      GGML_NATIVE: 'OFF'
+      GGML_OPENMP: 'OFF'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: npm ci --no-audit --no-fund
+      - run: brew install xcodegen
+      - run: bash ios/prepare.sh
+      - name: Build native iPhone library
+        run: |
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--target=arm64-apple-ios17.0 -isysroot $SDKROOT"
+          cargo build --release --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios
+      - name: Build unsigned device archive
+        run: |
+          xcodebuild -project ios/TuldMiPhone.xcodeproj -scheme TuldMiPhone \
+            -destination 'generic/platform=iOS' -configuration Release \
+            CODE_SIGNING_ALLOWED=NO SKIP_INSTALL=NO \
+            TULDMI_NATIVE_LIBRARY="$PWD/ios/native/target/aarch64-apple-ios/release/libtuldmi_ios.a" \
+            -derivedDataPath "$RUNNER_TEMP/tuldmi-ios-device" \
+            -archivePath "$RUNNER_TEMP/tuldMi.xcarchive" archive
+          test -d "$RUNNER_TEMP/tuldMi.xcarchive/Products/Applications/tuldMi.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/tuldMi.xcarchive" "$RUNNER_TEMP/tuldMi-device-archive.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-device-lock
+          path: ios/native/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-unsigned-iphone-archive
+          path: ${{ runner.temp }}/tuldMi-device-archive.zip
+          retention-days: 2
