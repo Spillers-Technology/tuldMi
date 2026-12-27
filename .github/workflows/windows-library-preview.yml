@@ -90,10 +90,15 @@ jobs:
       - name: Verify Whisper CPU baseline before packaging
         shell: pwsh
         run: |
-          $caches = @(Get-ChildItem 'C:/tm-build/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt')
+          # Cargo can put the package name and hash in separate directories.
+          # Identify Whisper by its top-level CMake project, skipping nested tools.
+          $caches = @(Get-ChildItem -LiteralPath 'C:/tm-build/release' -Recurse -Force -File -Filter CMakeCache.txt |
+              Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch 'CMAKE_PROJECT_NAME:STATIC=whisper.cpp' -Quiet })
           if (!$caches.Count) { throw 'Missing Whisper CMake cache' }
           foreach ($cache in $caches) {
+              Write-Host "Checking $($cache.FullName)"
               $flags = Get-Content -LiteralPath $cache.FullName
+              $flags -match '^GGML_(NATIVE|AVX2|AVX512.*|AVX_VNNI|AMX_.*):BOOL='
               if ($flags -cnotcontains 'GGML_NATIVE:BOOL=OFF' -or $flags -cnotcontains 'GGML_AVX2:BOOL=ON' -or
                   $flags -cnotcontains 'GGML_AVX512:BOOL=OFF' -or $flags -match '^GGML_(AVX512.*|AVX_VNNI|AMX_.*):BOOL=ON$') {
                   throw "Unexpected CPU target in $cache"
