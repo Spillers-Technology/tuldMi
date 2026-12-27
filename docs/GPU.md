@@ -43,7 +43,7 @@ timing, permission-denial coverage or independently measured Mac speedup is infe
 
 The [Debian x86-64 preview](INSTALL.md#linux) builds with Vulkan by default. The package
 depends on the Vulkan loader. GPU offload needs a compatible driver for your GPU.
-Speech detection, speaker separation and the MCP helper stay on CPU. A build with
+Speech detection, speaker separation and MCP requests stay on CPU. A build with
 `bash scripts/linux-deb.sh --cpu-only` skips shader compilation and the Vulkan dependency.
 
 Debian 12's Vulkan-Hpp lacks the layer settings types used by whisper.cpp.
@@ -104,9 +104,10 @@ CPU fallback; it cannot handle a missing loader from inside Rust.
 `./scripts/release.ps1 -CpuOnly` for the separate CPU installer. Either accepts
 the existing `-Sign` option. The script preserves distinct `-vulkan-setup.exe`
 and `-cpu-setup.exe` copies and their SHA-256 files in the NSIS bundle directory.
-It does not publish either artifact. The existing 0.4 packaging flow is retained:
-it builds both MCP and speaker sidecars, uses `tauri.bundle.conf.json`, and checks
-their versions. Sidecar output is located through Cargo metadata so an external
+It does not publish either artifact. The build includes the speaker worker using
+`tauri.bundle.conf.json` and verifies its version. The desktop executable also serves
+MCP requests, so its Vulkan loader requirement applies to `tuldmi.exe mcp` too. Use
+the CPU package on Windows systems without a loader. Cargo metadata locates the worker so an external
 `CARGO_TARGET_DIR` works. Do not replace this flow with a bare app-only bundle.
 
 Use a short `CARGO_TARGET_DIR`: the upstream nested shader-generator project

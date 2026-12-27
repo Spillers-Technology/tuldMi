@@ -1,0 +1,44 @@
+name: Linux MCP stdio
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/mcp-stdio.yml'
+      - 'crates/mcp/**'
+      - 'src-tauri/src/main.rs'
+      - 'src-tauri/src/mcp.rs'
+      - 'src-tauri/tests/mcp_protocol.rs'
+      - 'src/features/settings/Assistants.test.tsx'
+permissions:
+  contents: read
+jobs:
+  protocol:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test -- src/features/settings/Assistants.test.tsx
+      - name: Install Linux desktop and Secret Service dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev libclang-dev llvm gnome-keyring dbus-daemon
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+      - name: Verify desktop MCP over pipes without a graphical session
+        shell: dbus-run-session -- bash -e {0}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)"
+          openssl rand -hex 32 | tr -d '\n' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+          cargo test --locked -p tuldmi --no-default-features --test mcp_protocol

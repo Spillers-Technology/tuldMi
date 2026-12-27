@@ -15,7 +15,7 @@ On a Mac, skip to [macOS](#macos); the setup steps and everyday use are the same
 ## Before upgrading an existing desktop library
 
 Desktop 0.8.0 converts local history on first open. Quit older versions and the
-assistant helper, protect a backup and leave space for a second database. See
+connected assistants, protect a backup and leave space for a second database. See
 [upgrading and keeping access](PRIVACY.md#upgrading-and-keeping-access) before changing
 accounts or moving a library.
 
@@ -91,7 +91,7 @@ with the red button keeps it listening; click the Dock icon to bring the window 
 The Linux preview is available as source for **Debian 12 x86-64**. Build your own
 `.deb` from a checkout containing `scripts/linux-deb.sh`. The default package uses
 Vulkan for local transcription on compatible GPUs and falls back to the CPU.
-It includes the speaker worker and optional MCP helper.
+It includes the speaker worker and [built-in MCP command](mcp.md).
 
 Use a desktop session with an unlocked Secret Service keyring such as GNOME Keyring,
 and either PipeWire with `pipewire-pulse` or PulseAudio. Run `pactl info` as your

@@ -27,7 +27,7 @@ library with queued, transcribed and expired events. Check search, replay, MCP p
 retention and restart. On a copy, interrupt conversion, reopen and verify the same records.
 Check the database, journal and audio directory for the synthetic markers. Withhold the OS
 key and verify that the app stops before capture and preserves the files. Test Keychain
-access from both the app and its helper after an update. On Android, run the instrumented
+access from the desktop and `tuldmi mcp` after an update. On Android, run the instrumented
 VisitStore tests and follow the [phone checklist](../mobile/PHONE-TEST.md).
 The [hosted Android workflow](../.github/workflows/android-emulator.yml) tests a
 debug-signed APK pair on an isolated API 34 x86_64 emulator. Verify the release APK and
@@ -36,7 +36,7 @@ same-signer upgrade separately on ARM64.
 The [desktop storage workflow](../.github/workflows/native-storage.yml) exercises each
 OS key store. On hosted Macs the MCP protocol tests open a synthetic protected library
 from a second process using the test executable's Keychain identity. Verify the installed
-helper's separate first-access prompt and persistence across updates on a signed-in Mac.
+app in both desktop and MCP modes across updates on a signed-in Mac.
 
 Open a long history, switch days, expand clips, jump from search and select a range
 across the viewport. Confirm that older pages preserve position, live speech leaves the
@@ -49,7 +49,7 @@ pass `--debug` to `scripts/linux-deb.sh` and look in `target/debug/bundle/deb/`.
 The default package must link `libvulkan.so.1` and depend on `libvulkan1`. Run
 [GPU validation](GPU.md#linux-build-and-validation) on a real Linux GPU. Save the package
 before repeating with `--cpu-only`, which must omit the Vulkan link and loader dependency.
-Inspect package dependencies and verify that the app, MCP helper, speaker worker,
+Inspect package dependencies and verify that the app, speaker worker,
 classifier, labels, VAD model and license notices are present.
 
 Use a disposable desktop session with its own audio server. With a virtual output and
@@ -85,7 +85,7 @@ The default macOS desktop build includes Metal. Its workflow checks framework li
 embedded shaders and real fixture inference when a Metal device is exposed. Before claiming
 Mac performance, run `bash scripts/verify-macos-gpu.sh require-metal` on an Apple Silicon Mac
 or dispatch the workflow with GPU hardware and `require_metal=true`; a no-device result is
-explicitly unverified. Both sidecars remain CPU-only and independently runnable.
+explicitly unverified. The independent speaker worker remains CPU-only.
 
 The default Windows desktop build includes Vulkan. Set up the Vulkan SDK and Ninja as described in
 [GPU.md](GPU.md); the end user's GPU driver supplies the Vulkan loader. Use `-CpuOnly` for a
@@ -113,8 +113,11 @@ Tauri restores the unsigned build executable after bundling. The signed app is i
 the installer. Use `scripts/verify-windows-release.ps1 -Installer <installer.exe> -Install`
 on a clean Windows account with `TULDMI_SIGN_EXPECTED_SUBJECT` set to the expected
 certificate subject or exact `CN=...`. The check verifies the checksum and timestamped
-signatures on the installer, uninstaller, app and both helpers, then checks the
-architecture and helper versions.
+signatures on the installer, uninstaller, app and speaker worker. It checks their expected
+architectures and versions and exercises `tuldmi.exe mcp` over real pipes before and during
+a desktop session. Run in a clean test account with no existing tuldMi profile. For the GPU
+installer, install the Vulkan loader before this check. Confirm that the older
+`tuldmi-mcp.exe` is absent after upgrading and reconnect clients using the [migration guide](mcp.md#connect-your-assistant).
 
 ### GitHub Actions signing
 

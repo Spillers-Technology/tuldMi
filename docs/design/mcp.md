@@ -1,6 +1,6 @@
 # MCP server: what was said, for AI assistants
 
-Status: **design, approved direction 2026-11-07** (a separate `tuldmi-mcp` binary, target 0.3.0).
+The desktop executable provides a dedicated MCP mode.
 Modelled on rsRewind's MCP server (`../rsRewind/docs/design/mcp.md`, STD-005 agent surface).
 tuldMi takes the patterns, not the code: the products share no code dependency (CLAUDE.md).
 
@@ -8,17 +8,18 @@ tuldMi takes the patterns, not the code: the products share no code dependency (
 
 "What did Dana say about the deadline on Tuesday's call?", "find where I promised to send the
 deck", "summarize this morning's standup". An assistant that can search and read the transcript
-history answers those directly. `tuldmi-mcp` gives Claude Code, Claude Desktop, Cursor, Codex or
+history answers those directly. `tuldmi mcp` gives Claude Code, Claude Desktop, Cursor, Codex or
 any MCP client that ability, read-only, over stdio.
 
 ## Shape
 
-- **A separate binary, `tuldmi-mcp`**, shipped inside the installer and the app bundle (Tauri
-  `externalBin`), signed like the app. It is not the Tauri app in a special mode: an assistant
-  launching it must not start a WebView, take the single-instance lock or open audio devices.
-- **Crate `crates/mcp`** (`tuldmi-mcp`): a library (protocol, tools, ceiling) plus a thin `main`.
-  It depends on `tuldmi-engine` with `default-features = false` (no whisper) and reads only
-  through a new **`Store::open_read_only`**: `SQLITE_OPEN_READ_ONLY`, no migrations, refuses a
+- **Headless command.** `src-tauri/src/main.rs` dispatches the first argument `mcp`
+  before initializing Tauri. The assistant gets its own process with inherited pipes.
+  It opens no WebView, single-instance lock or audio device. Desktop and `--pause`
+  continue through the existing single-instance path.
+- **Crate `crates/mcp`** contains the protocol, tools and privacy checks. The app links
+  this library for both CPU and GPU packages. The server reads history through
+  **`Store::open_read_only`** using `SQLITE_OPEN_READ_ONLY`. It runs no migrations, refuses a
   schema other than its own, and fails with "no history yet" when there is no database (it never
   creates one). The app's writes (WAL) are visible to it at once. Read-only still lets SQLite
   create the WAL/SHM companion files, and an open read can delay a checkpoint; reads are short.
@@ -53,7 +54,7 @@ words** (Remote). Therefore:
 6. Results carry time and source (Me/Remote) so an agent can cite them. Transcript text is never
    logged.
 
-The helper opens the same keyed SQLCipher store read-only and applies sharing rules before
+The MCP process opens the same keyed SQLCipher store read-only and applies sharing rules before
 requesting authenticated audio by event ID. It cannot provision keys or migrate history.
 These controls apply to MCP. Other software running as the user may be able to request the OS
 keys independently. See [Privacy](../PRIVACY.md#local-encryption).
@@ -108,20 +109,17 @@ transcript text or audio.
 
 ## Packaging
 
-- `scripts/build-sidecars.mjs` (run by `scripts/release.ps1` and the macOS workflow) builds
-  `tuldmi-mcp` for the bundle's target and copies it to `src-tauri/binaries/tuldmi-mcp-<triple>`.
-  `externalBin` lives in a bundle-only overlay, `src-tauri/tauri.bundle.conf.json`, passed with
-  `--config`, so ordinary `cargo build`/`tauri dev` don't need the sidecar.
-- Installed at `%LOCALAPPDATA%\tuldMi\tuldmi-mcp.exe` and
-  `/Applications/tuldMi.app/Contents/MacOS/tuldmi-mcp`. Signed: Authenticode via the existing
-  `signCommand` on Windows (verified after install), ad-hoc + hardened runtime on macOS
-  (verified in CI with `codesign --verify`).
-- The Settings page shows the exact command for each client with the installed path, and a copy
-  button.
+- Only `tuldmi-speakers` ships as an external binary. The main app's signature covers MCP.
+- Windows removes the former helper on upgrade. Settings exposes the installed path and
+  a copyable command. Existing clients keep their own configuration and need a one-time
+  [command change](../mcp.md#connect-your-assistant).
+- The Windows installation test opens an actual stdio session both before desktop startup
+  and while the desktop is hidden. It checks that the same desktop process stays hidden,
+  the default access policy holds and stdout contains only the expected protocol replies.
 
 ## Tests
 
-- Protocol contract over a real pipe: spawn the built `tuldmi-mcp` on a synthetic history,
+- Protocol contract over a real pipe: spawn the built desktop executable with `mcp` on a synthetic history,
   `initialize` → `tools/list` (exact advertised set per ceiling) → `tools/call` for each tool.
 - Ceiling: off → only `get_status`; Remote off → no Remote anywhere (search, recent, counts,
   `get_event` on a Remote id is "not found"); age limit; audio gate; a hidden tool called directly

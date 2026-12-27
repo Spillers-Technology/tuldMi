@@ -8,7 +8,7 @@ src/ (React + TypeScript, Vite)          the product surface; never touches devi
 src-tauri/ (Tauri 2 shell)               window, tray, global shortcut, autostart, command glue
   └── tuldmi-engine (crates/engine)      everything that captures, decides, stores, transcribes
         └── tuldmi-speakers (crates/speakers)  child process: who spoke when (sherpa-onnx)
-tuldmi-mcp (crates/mcp)                  separate stdio program for AI assistants, read-only
+tuldmi mcp (crates/mcp)                 same executable, headless stdio and read-only history
 ```
 
 The engine has no Tauri dependency and is tested on its own (`cargo test -p tuldmi-engine`).

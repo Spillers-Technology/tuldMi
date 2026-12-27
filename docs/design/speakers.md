@@ -32,7 +32,7 @@ The transcription thread already decodes each event's Ogg Opus file to 16 kHz sa
 
 ## Worker process: `tuldmi-speakers`
 
-sherpa-onnx's C++ code calls `_Exit()` in about 25 places: bad input, short segments, model errors. A library like that can't run inside the app. So it runs in a sidecar, `crates/speakers`, packaged like `tuldmi-mcp`.
+sherpa-onnx's C++ code calls `_Exit()` in about 25 places: bad input, short segments, model errors. A library like that can't run inside the app. So it runs in a sidecar, `crates/speakers`, packaged independently of the desktop executable.
 
 **Protocol:**
 - Everything goes over stdin and stdout, little-endian, one request in flight at a time.
