@@ -48,7 +48,9 @@ References: [Authentik device flow](https://docs.goauthentik.io/add-secure-apps/
 
 ## Shared timeline and playback
 
-Use a shared-library desktop build (v0.7.0 preview or later). Preview installers are attached to successful [Windows builds](https://github.com/Spillers-Technology/tuldMi/actions/workflows/windows-library-preview.yml) and [Apple Silicon builds](https://github.com/Spillers-Technology/tuldMi/actions/workflows/macos.yml). The Windows CI preview is unsigned. Check the build commit before installing. The published v0.6.0 client supports temporary transcription only.
+Install [Windows 0.8.0](INSTALL.md#windows) or the [universal Mac preview](phone-link.html#mac)
+for a shared timeline. The older Windows 0.6.0 client supports temporary transcription only.
+[Back up your local library](PRIVACY.md#upgrading-and-keeping-access) before upgrading.
 
 In Settings > Transcription choose **Your server**, check **Keep queued and future speech in my shared library**, enter a distinct laptop name, enable server uploads, and sign in with the same Authentik account on each laptop. Open **Shared timeline** in the navigation rail to search transcripts and play or delete shared clips. Each clip shows the original capture time, source and laptop. Use Refresh for new arrivals and Older recordings for more history. Completed local history is outside the upload queue.
 

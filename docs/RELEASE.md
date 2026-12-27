@@ -153,6 +153,13 @@ excludes credentials other than the Azure CLI session established by OIDC.
 The clients tested reject `AZURE_TOKEN_CREDENTIALS=AzureCliCredential` before
 contacting Azure. Keep the variable unset during CI signing.
 
+Run the Tauri signing callback under PowerShell 7 (`pwsh`) in CI. A nested Windows
+PowerShell 5.1 process can inherit incompatible module paths and fail to load
+`Get-AuthenticodeSignature` after a successful signature. The callback loads
+`Microsoft.PowerShell.Security` from its own PowerShell installation before signing.
+If verification fails, stop the job and check the callback log before retrying.
+Always verify the installed files again on the separate test runner.
+
 ## Publish
 
 Only with the operator's explicit go-ahead, to `github.com/Spillers-Technology/tuldMi`:

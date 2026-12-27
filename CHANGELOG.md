@@ -10,17 +10,15 @@ All notable changes to tuldMi are documented here. Format: [Keep a Changelog](ht
   [before upgrading](docs/PRIVACY.md#upgrading-and-keeping-access).
 - Physical phone upgrades, dual-mic transfers and iPhone call recovery still need device checks.
 
-## [Windows 0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0)
+## [0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) — 2026-12-27
 
 - Choose a signed CPU or Vulkan installer for Windows 11 x64. Both installers include
   the desktop application, speaker helper and MCP server.
 - Pair with a phone and import saved visits over the local network.
 - [Back up the closed library](docs/PRIVACY.md#upgrading-and-keeping-access) before the
   first launch. Keep the same Windows sign-in for access to encrypted recordings.
-
 - Prevent retries from restoring shared clips removed after the worker upgrade. See the
   [server guide](docs/SERVER.md) for retained identifiers and upgrade scope.
-
 - Recheck upload settings and the live queue after token refresh. Changing the server
   requires a new sign-in. Selecting delete after transcription now requires explicit confirmation.
 - Stop a damaged migration before replacing the library. Preserve the original files and
