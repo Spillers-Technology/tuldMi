@@ -410,6 +410,10 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard vault == nil else { return }
         let vault = try VisitVault()
         visits = try vault.load().sorted { $0.id < $1.id }
+        for index in visits.indices where (visits[index].upgrade?.attempts ?? 0) >= 2 {
+            visits[index].upgrade?.failed = true
+            try vault.save(visits[index])
+        }
         self.vault = vault
         nextId = visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
         if let visit = visits.last(where: { $0.endedAt == nil }) {
@@ -709,7 +713,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private func editUpgrade(_ id: Int64, retry: Bool) throws {
         guard let vault, let index = visits.firstIndex(where: { $0.id == id && $0.upgrade != nil }) else { return }
         var visit = visits[index]
-        if retry { visit.upgrade?.failed = false } else { visit.upgrade = nil }
+        if retry {
+            visit.upgrade?.failed = false
+            visit.upgrade?.attempts = nil
+        } else {
+            visit.upgrade = nil
+        }
         try vault.save(visit)
         visits[index] = visit
         scheduleUpgrades()
@@ -756,11 +765,22 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             transcribe(clip, visit: visit, vault: vault, upgrade: nil)
         } else if !upgradesPaused && (state == "idle" || state == "paused") &&
                   (allowed || backgroundUpgrade != nil && onPower),
-                  let visit = visits.first(where: {
+                  let index = visits.firstIndex(where: {
                       guard let job = $0.upgrade else { return false }
                       return !job.failed && (!job.chargingOnly || onPower) && modelStatus(job.model) == "ready"
-                  }), let upgrade = visit.upgrade, visit.segments.indices.contains(upgrade.text.count) {
-            transcribe(visit.segments[upgrade.text.count], visit: visit, vault: vault, upgrade: upgrade)
+                  }), var upgrade = visits[index].upgrade, visits[index].segments.indices.contains(upgrade.text.count) {
+            var visit = visits[index]
+            upgrade.attempts = (upgrade.attempts ?? 0) + 1
+            visit.upgrade = upgrade
+            do {
+                try vault.save(visit)
+                visits[index] = visit
+                transcribe(visit.segments[upgrade.text.count], visit: visit, vault: vault, upgrade: upgrade)
+            } catch {
+                visits[index].upgrade?.failed = true
+                endBackgroundUpgrade(success: false)
+                errorMessage = "Couldn’t save the upgrade. Check storage and retry."
+            }
         } else {
             endBackgroundUpgrade(success: true)
         }
@@ -815,6 +835,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 job.text.append(text)
                 job.processedMs += clip.durationMs
                 job.wallMs += max(1, ms)
+                job.attempts = nil
             } else {
                 job.failed = true
             }
@@ -860,6 +881,11 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard let vault, downloading == nil, modelStatus(model) == "missing",
               let url = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + model.file)
         else { return }
+        if let capacity = (try? vault.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage,
+           capacity < model.bytes + 24_000_000 {
+            lastMessage = "Free up storage before downloading this model."
+            return
+        }
         let destination = vault.model(model)
         downloading = model
         let session = URLSession(configuration: .ephemeral)

@@ -40,6 +40,7 @@ struct TranscriptUpgrade: Codable {
     var processedMs: Int64 = 0
     var wallMs: Int64 = 0
     var failed = false
+    var attempts: Int? = nil
 
     // A newly queued job needs its own identity even if an old clip is still running.
     // Decoding also restores that identity for work resumed after launch.

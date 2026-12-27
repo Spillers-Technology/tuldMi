@@ -150,6 +150,7 @@ class VisitStoreTest {
         store.queueUpgrade(visit, PhoneModel.LARGE, chargingOnly = true)
         assertNull(store.nextUpgrade(onPower = false))
         val first = checkNotNull(store.nextUpgrade(onPower = true))
+        assertTrue(store.beganUpgrade(first))
         store.saveUpgrade(first, "Replacement one", 2_000)
         reopen()
         assertEquals("Original one\nOriginal two", store.transcript(visit, true))
@@ -178,6 +179,24 @@ class VisitStoreTest {
         store.saveUpgrade(stale, "Stale result", 2_000)
         assertEquals(speech, store.transcript(visit, true))
         assertEquals(PhoneModel.LARGE, store.nextUpgrade(onPower = false)?.model)
+    }
+
+    @Test fun aClipThatRepeatedlyKillsTheWorkerWaitsForAnExplicitRetry() {
+        val visit = store.begin(old)
+        store.append(visit, 0, 1_000, audio)
+        store.update(visit, old + 2_000, end = true)
+        store.complete(checkNotNull(store.next()), speech)
+        store.queueUpgrade(visit, PhoneModel.LARGE, chargingOnly = false)
+        val clip = checkNotNull(store.nextUpgrade(onPower = false))
+        assertTrue(store.beganUpgrade(clip))
+        reopen()
+        assertEquals(clip, store.nextUpgrade(onPower = false))
+        assertTrue(store.beganUpgrade(clip))
+        reopen()
+        assertNull(store.nextUpgrade(onPower = false))
+        assertEquals(speech, store.transcript(visit, true))
+        store.editUpgrade(visit, retry = true)
+        assertEquals(clip, store.nextUpgrade(onPower = false))
     }
 
     @Test fun deleteDuringInferenceCannotRepublishDeletedVisit() {

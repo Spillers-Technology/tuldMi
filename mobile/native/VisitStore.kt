@@ -123,7 +123,8 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
             id INTEGER PRIMARY KEY AUTOINCREMENT, visit INTEGER NOT NULL UNIQUE REFERENCES visits(id) ON DELETE CASCADE,
             model TEXT NOT NULL, charging INTEGER NOT NULL, total INTEGER NOT NULL, audio_ms INTEGER NOT NULL,
             done INTEGER NOT NULL DEFAULT 0, processed_ms INTEGER NOT NULL DEFAULT 0,
-            wall_ms INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0)""")
+            wall_ms INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE upgraded_segments(
             job INTEGER NOT NULL REFERENCES upgrades(id) ON DELETE CASCADE,
             segment INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE, text BLOB NOT NULL)""")
@@ -166,6 +167,7 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
     init {
         transaction {
             db.execSQL("UPDATE segments SET status='queued' WHERE status='processing'")
+            db.execSQL("UPDATE upgrades SET failed=1 WHERE attempts>=2")
         }
     }
 
@@ -247,7 +249,7 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
     }
 
     @Synchronized fun editUpgrade(visit: Long, retry: Boolean) {
-        if (retry) db.execSQL("UPDATE upgrades SET failed=0 WHERE visit=?", arrayOf(visit))
+        if (retry) db.execSQL("UPDATE upgrades SET failed=0,attempts=0 WHERE visit=?", arrayOf(visit))
         else db.delete("upgrades", "visit=?", arrayOf(visit.toString()))
     }
 
@@ -275,13 +277,19 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
 
     @Synchronized fun nextUpgrade(onPower: Boolean): UpgradeClip? = db.rawQuery("""SELECT u.id,u.model,s.id,s.visit,s.detail
         FROM upgrades u JOIN segments s ON s.visit=u.visit LEFT JOIN upgraded_segments r ON r.segment=s.id
-        WHERE u.failed=0 AND (u.charging=0 OR ?=1) AND r.segment IS NULL ORDER BY u.id,s.id LIMIT 1""",
+        WHERE u.failed=0 AND u.charging<=CAST(? AS INTEGER) AND r.segment IS NULL ORDER BY u.id,s.id LIMIT 1""",
         arrayOf(if (onPower) "1" else "0")).use {
         if (!it.moveToFirst()) return@use null
         val segment = it.getLong(2)
         val detail = unpack("detail:${it.getLong(3)}:$segment", it.getBlob(4))
         UpgradeClip(it.getLong(0), segment, PhoneModel.from(it.getString(1)), detail.getLong("durationMs"))
     }
+
+    @Synchronized fun beganUpgrade(clip: UpgradeClip): Boolean =
+        db.compileStatement("UPDATE upgrades SET attempts=attempts+1 WHERE id=? AND failed=0").use {
+            it.bindLong(1, clip.job)
+            it.executeUpdateDelete() == 1
+        }
 
     @Synchronized fun saveUpgrade(clip: UpgradeClip, text: String?, ms: Long) = transaction {
         val row = db.rawQuery("SELECT visit,done,total FROM upgrades WHERE id=?", arrayOf(clip.job.toString())).use {
@@ -295,7 +303,7 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         db.execSQL("INSERT INTO upgraded_segments VALUES(?,?,?)", arrayOf(clip.job, clip.segment,
             cipher.seal("upgrade:${clip.job}:${clip.segment}", text.toByteArray(Charsets.UTF_8))))
         if (row.second + 1 < row.third) {
-            db.execSQL("UPDATE upgrades SET done=done+1,processed_ms=processed_ms+?,wall_ms=wall_ms+? WHERE id=?",
+            db.execSQL("UPDATE upgrades SET done=done+1,processed_ms=processed_ms+?,wall_ms=wall_ms+?,attempts=0 WHERE id=?",
                 arrayOf(clip.durationMs, ms.coerceAtLeast(1), clip.job))
             return@transaction
         }

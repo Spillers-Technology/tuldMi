@@ -14,7 +14,7 @@ export interface Visit {
   endedAt: number | null;
   interrupted: boolean;
   segments: Segment[];
-  transcriptModel?: UpgradeModel;
+  transcriptModel?: UpgradeModel | null;
 }
 
 export type UpgradeModel = "small" | "large";

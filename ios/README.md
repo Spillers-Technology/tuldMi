@@ -2,7 +2,9 @@
 
 The iPhone app and Android app share the visit interface in `mobile/web`, the Rust audio pipeline in `crates/engine`, and the encrypted desktop transfer in `crates/phone-link`. Android uses Kotlin, a microphone foreground service, and its existing encrypted visit database. iOS uses Swift, AVAudioEngine, and a protected visit library with a Keychain-held key.
 
-On iPhone, a call can interrupt the microphone. tuldMi saves completed clips and pauses the visit. After the call, reopen tuldMi and tap **Resume** to continue the same visit.
+A call can interrupt the microphone. tuldMi saves completed clips and pauses the visit. By default it resumes the same visit when the system signals that the microphone can return. Turn off **Auto-resume after interruptions** to resume by hand. If the OS ends the app process or automatic resume is unavailable, reopen tuldMi and tap **Resume**.
+
+Open a finished visit and choose **Upgrade whole visit** to reprocess all its saved speech with Small or Large v3 Turbo. The existing transcript stays available until the replacement is complete. The separate queue saves progress after each clip and estimates remaining processing time after it measures the first clip. Use **Pause upgrades** if you need to stop the queue. Charging-only jobs wait for power, and the phone schedules background processing when resources permit.
 
 ## Send a visit to your desktop
 

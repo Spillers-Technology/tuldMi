@@ -253,6 +253,7 @@ class VisitSession private constructor(private val context: Context) {
     private fun upgradeNext(): Boolean {
         if (upgradesPaused || commands.state != "idle" && commands.state != "paused") return false
         val clip = store.nextUpgrade(onPower()) ?: return false
+        if (!store.beganUpgrade(clip)) return true
         upgradeRunning = clip.job
         val start = SystemClock.elapsedRealtime()
         try {
