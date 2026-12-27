@@ -16,7 +16,7 @@ on:
       runner:
         description: 'Runner (xlarge has Metal GPU support and uses metered larger-runner billing)'
         type: choice
-        options: [macos-15, macos-15-xlarge]
+        options: [macos-26, macos-15, macos-15-xlarge]
         default: macos-15
       require_metal:
         description: 'Fail if Metal hardware inference cannot be verified'
@@ -30,17 +30,9 @@ concurrency:
 jobs:
   build:
     name: ARM64 clippy, tests, disk image
-    # Phone Link releases and preview prereleases attach separately verified artifacts.
-    if: >-
-      github.event_name != 'release' ||
-      (!startsWith(github.event.release.tag_name, 'phone-link-') &&
-        !startsWith(github.event.release.tag_name, 'mobile-downloads-') &&
-        !(github.event.release.prerelease &&
-          (startsWith(github.event.release.tag_name, 'android-preview-') ||
-           startsWith(github.event.release.tag_name, 'linux-preview-') ||
-           startsWith(github.event.release.tag_name, 'intel-preview-') ||
-           startsWith(github.event.release.tag_name, 'shared-library-preview-'))))
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-15' }}
+    # Only desktop version tags take a DMG. The other release channels supply their own assets.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 75
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.4'
