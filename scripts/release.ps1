@@ -6,11 +6,10 @@ Builds the tuldMi Windows installer, optionally Authenticode-signed, and verifie
 ./scripts/release.ps1 -Sign      # signed release build (needs `az login` + signer role)
 ./scripts/release.ps1            # unsigned local build
 ./scripts/release.ps1 -CpuOnly   # fallback installer without Vulkan loader dependency
-./scripts/release.ps1 -BundleOnly -Sign   # package clean, staged Vulkan binaries on a signing runner
+./scripts/release.ps1 -BundleOnly -Sign   # package clean, staged Windows binaries on a signing runner
 #>
 param([switch]$Sign, [switch]$CpuOnly, [switch]$BundleOnly, [string]$TargetDir = $env:CARGO_TARGET_DIR)
 $ErrorActionPreference = 'Stop'
-if ($BundleOnly -and $CpuOnly) { throw 'The prebuilt release job expects Vulkan binaries.' }
 if ($Sign -and $env:GITHUB_ACTIONS -eq 'true' -and ($env:TULDMI_SIGN_CI -ne '1' -or -not $BundleOnly)) {
     throw 'GitHub signing requires TULDMI_SIGN_CI=1 and -BundleOnly.'
 }
@@ -69,7 +68,7 @@ try {
         [IO.File]::WriteAllText($overlayPath, $overlay, (New-Object System.Text.UTF8Encoding $false))
         $tauriArgs += @('--config', $overlayPath)
     }
-    if ($CpuOnly) { $tauriArgs += @('--', '--no-default-features') }
+    if ($CpuOnly -and -not $BundleOnly) { $tauriArgs += @('--', '--no-default-features') }
     $tauri = (Get-Item -LiteralPath "$repo/node_modules/.bin/tauri.cmd").FullName
     $ErrorActionPreference = 'Continue'
     & $tauri @tauriArgs

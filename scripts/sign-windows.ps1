@@ -75,9 +75,10 @@ try {
         CorrelationId          = "tuldmi-$([guid]::NewGuid().ToString('N'))"
     }
     if ($env:TULDMI_SIGN_CI -eq '1') {
-        # azure/login provides the federated identity through the CLI. Restrict
-        # both modern Azure.Identity and older dlib credential chains to it.
-        $env:AZURE_TOKEN_CREDENTIALS = 'AzureCliCredential'
+        # Match Flyw8t's artifact-signing-action credential exclusions. Azure.Identity
+        # in clients 1.0.128 and 1.0.151 rejects individual names in this variable.
+        # The exclusions below leave only the CLI session from azure/login.
+        Remove-Item Env:AZURE_TOKEN_CREDENTIALS -ErrorAction SilentlyContinue
         $settings.ExcludeCredentials = @(
             'EnvironmentCredential', 'WorkloadIdentityCredential', 'ManagedIdentityCredential',
             'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
