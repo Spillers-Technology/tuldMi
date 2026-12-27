@@ -1,7 +1,6 @@
 name: macOS Apple Silicon
 # Lint, test and bundle tuldMi for macOS on an arm64 runner. On a published release, attach the
-# disk image and its SHA-256 to that release. The Windows installer is still built and signed
-# locally (scripts/release.ps1, docs/RELEASE.md).
+# disk image and its SHA-256 to that release. Windows uses a separate protected workflow.
 #
 # The app is ad-hoc signed, not notarized (no Developer ID yet): Gatekeeper warns on first open
 # and the release notes say so. Integrity is the published SHA-256.
@@ -30,8 +29,9 @@ concurrency:
 jobs:
   build:
     name: ARM64 clippy, tests, disk image
-    # Only desktop version tags take a DMG. The other release channels supply their own assets.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    # The universal 0.8.0 Mac ZIP already ships on mobile-downloads-20261227.
+    # Keep the Windows-only v0.8.0 release free of an extra ARM-only disk image.
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && github.event.release.tag_name != 'v0.8.0')
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 75
     env:
