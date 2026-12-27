@@ -276,22 +276,23 @@
         <div><p class="eyebrow">Download</p><h2 id="download-title">Installed in<br><em>a minute.</em></h2></div>
         <p>Windows uses a signed per-user installer. The Mac ZIP works on both Intel and Apple Silicon.</p>
       </div>
-      <p>Mac v0.8.0 includes Phone Link. <a href="PRIVACY.html#upgrading-and-keeping-access">Back up your library</a> before upgrading. For shared storage, see the <a href="SERVER.html">homelab setup guide</a>.</p>
+      <p>Windows and Mac v0.8.0 include Phone Link. <a href="PRIVACY.html#upgrading-and-keeping-access">Back up your library</a> before upgrading. For shared storage, see the <a href="SERVER.html">homelab setup guide</a>.</p>
       <div class="install">
         <ol class="install-steps">
-          <li><h3>Download</h3><p>the x64 Vulkan installer for Windows or the universal ZIP for your Mac, along with its <code>.sha256</code> file.</p></li>
+          <li><h3>Download</h3><p>Choose CPU for Windows if you&rsquo;re unsure, Vulkan for a compatible GPU, or the universal ZIP for Mac. Get the matching <code>.sha256</code> file.</p></li>
           <li><h3>Check it (optional)</h3><p>On Windows the signature should be <code>Valid</code> and signed by <code>CN=Joseph Spillers</code>; as a new publisher, SmartScreen may still ask before the first run. The Mac preview isn&rsquo;t notarized, so compare its SHA-256 with the <code>.sha256</code> file.</p></li>
           <li><h3>Install it</h3><p>On Windows, run the installer. On a Mac, unzip the download, drag tuldMi to Applications and open it once, then choose <em>Open Anyway</em> in System Settings &rsaquo; Privacy &amp; Security.</p></li>
           <li><h3>Follow setup</h3><p>Pick your devices, try the live level test, and download a model. On a Mac, allow Microphone and System Audio Recording when asked. That&rsquo;s it: tuldMi is listening from the tray or menu bar.</p></li>
         </ol>
         <div class="install-side">
 <pre class="verify" aria-label="PowerShell commands to verify the Windows download"><span class="c"># Windows, in your Downloads folder</span>
-$installer = Get-Item .\tuldMi_*_x64-vulkan-setup.exe
-Get-AuthenticodeSignature $installer
-Get-FileHash $installer</pre>
+<span class="c"># Replace cpu with vulkan for the GPU version</span>
+$installer = Get-Item .\tuldMi_0.8.0_x64-cpu-setup.exe
+Get-AuthenticodeSignature -FilePath $installer.FullName
+Get-FileHash -Path $installer.FullName</pre>
 <pre class="verify" aria-label="Terminal command to verify the Mac download"><span class="c"># Mac, in Terminal, in your Downloads folder</span>
 shasum -a 256 -c tuldMi-macos-*-universal.zip.sha256</pre>
-          <a class="button primary wide" href="INSTALL.html#windows">Get tuldMi for Windows <span aria-hidden="true">&darr;</span></a>
+          <a class="button primary wide" href="INSTALL.html#windows">Windows 0.8.0 installers and checksums <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="phone-link.html#mac">Get tuldMi for Mac <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="android.html">Get tuldMi for Android <span aria-hidden="true">&rarr;</span></a>
           <a class="button ghost wide" href="phone-link.html#iphone">iPhone developer archive <span aria-hidden="true">&rarr;</span></a>
