@@ -495,21 +495,33 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                     "transcriptModel": visit.transcriptModel?.rawValue as Any? ?? NSNull(),
                 ]
             }
-            value.merge([
-                "platform": "ios", "phoneTransfer": true, "sendingVisit": sending,
-                "model": modelStatus(.tiny),
-                "upgradeModels": ["small": modelStatus(.small), "large": modelStatus(.large)],
-                "upgrades": ["paused": upgradesPaused, "charging": onPower, "jobs": visits.compactMap { visit in
-                    visit.upgrade.map { $0.snapshot(visit, running: upgradeRunning == $0.id) }
-                }],
-                "mic": AVAudioApplication.shared.recordPermission == .granted,
-                "notifications": true, "state": state, "elapsedMs": elapsed, "autoResume": autoResume,
-                "micTest": dualMicProbe.snapshot(),
-                "microphones": ["selected": selectedInput ?? "system", "options": microphoneOptions.map { ["id": $0.uid, "name": $0.portName, "receiver": DualMicProbe.isReceiver($0)] },
-                                "active": (state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil) as Any? ?? NSNull()],
-                "error": (errorMessage ?? interruptionNotice) as Any? ?? NSNull(), "retentionDays": settingsDays,
-                "playingId": playingId as Any? ?? NSNull(), "visits": rows,
-            ]) { _, latest in latest }
+            let micOptions: [[String: Any]] = microphoneOptions.map { port in
+                ["id": port.uid, "name": port.portName, "receiver": DualMicProbe.isReceiver(port)]
+            }
+            let activeMic = state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil
+            let microphones: [String: Any] = ["selected": selectedInput ?? "system", "options": micOptions,
+                                               "active": activeMic as Any? ?? NSNull()]
+            let jobs: [[String: Any]] = visits.compactMap { visit in
+                visit.upgrade.map { $0.snapshot(visit, running: upgradeRunning == $0.id) }
+            }
+            let upgrades: [String: Any] = ["paused": upgradesPaused, "charging": onPower, "jobs": jobs]
+            value["platform"] = "ios"
+            value["phoneTransfer"] = true
+            value["sendingVisit"] = sending
+            value["model"] = modelStatus(.tiny)
+            value["upgradeModels"] = ["small": modelStatus(.small), "large": modelStatus(.large)]
+            value["upgrades"] = upgrades
+            value["mic"] = AVAudioApplication.shared.recordPermission == .granted
+            value["notifications"] = true
+            value["state"] = state
+            value["elapsedMs"] = elapsed
+            value["autoResume"] = autoResume
+            value["micTest"] = dualMicProbe.snapshot()
+            value["microphones"] = microphones
+            value["error"] = (errorMessage ?? interruptionNotice) as Any? ?? NSNull()
+            value["retentionDays"] = settingsDays
+            value["playingId"] = playingId as Any? ?? NSNull()
+            value["visits"] = rows
         }
         guard let bytes = try? JSONSerialization.data(withJSONObject: value),
               let json = String(data: bytes, encoding: .utf8) else { return }
