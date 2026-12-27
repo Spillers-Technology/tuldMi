@@ -44,8 +44,8 @@ org.gradle.jvmargs=-Xmx1536m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8
 kotlin.compiler.execution.strategy=in-process
 org.gradle.configuration-cache=false
 PROPS
-if [[ "$TULDMI_ANDROID_TARGET" == x86_64 ]]; then
-    "$cli" android build --ci --apk --debug --split-per-abi --target x86_64
+if [[ "$TULDMI_ANDROID_TARGET" == x86_64 || "${TULDMI_ANDROID_DEBUG:-0}" == 1 ]]; then
+    "$cli" android build --ci --apk --debug --split-per-abi --target "$TULDMI_ANDROID_TARGET"
 else
     "$cli" android build --ci --apk --target aarch64
 fi

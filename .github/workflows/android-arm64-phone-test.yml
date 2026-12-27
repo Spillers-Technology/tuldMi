@@ -1,0 +1,82 @@
+name: Android ARM64 phone test APK
+on:
+  workflow_dispatch:
+  push:
+    branches: ['preview/android-0.2.0-phone-test']
+    paths: ['.github/workflows/android-arm64-phone-test.yml', 'mobile/build.sh']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TULDMI_ANDROID_TARGET: aarch64
+      TULDMI_ANDROID_DEBUG: '1'
+      RUSTUP_TOOLCHAIN: 1.101.0
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the ARM64 toolchain
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target aarch64-linux-android
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends llvm libclang-dev
+          libclang=$(llvm-config --libdir)
+          test -f "$libclang/libclang.so"
+          echo "LIBCLANG_PATH=$libclang" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'platforms;android-37.0' \
+            'build-tools;36.0.0' 'build-tools;37.0.0' 'ndk;27.2.12479018'
+          npm ci --no-audit --no-fund
+      - run: npm run android:test
+      - name: Build the separately installable ARM64 debug app
+        run: npm run android:apk
+      - name: Run Kotlin unit tests and build the instrumentation APK
+        run: |
+          source mobile/env.sh
+          cd mobile/src-tauri/gen/android
+          ./gradlew --no-daemon --console=plain :app:testArm64DebugUnitTest \
+            :app:assembleArm64DebugAndroidTest -x :app:rustBuildArm64Debug
+      - name: Verify package, ABI and debug signatures
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          base=mobile/src-tauri/gen/android/app/build/outputs/apk
+          shopt -s nullglob
+          apps=("$base"/*/debug/*.apk)
+          tests=("$base"/androidTest/*/debug/*.apk)
+          [[ ${#apps[@]} -eq 1 && ${#tests[@]} -eq 1 ]]
+          mkdir output
+          app=output/tuldMi-0.2.0-arm64-phone-test.apk
+          cp "${apps[0]}" "$app"
+          cp "${tests[0]}" output/instrumentation.apk
+          "$tools/aapt" dump badging "$app" > "$RUNNER_TEMP/app.badging"
+          "$tools/aapt" dump badging output/instrumentation.apk > "$RUNNER_TEMP/test.badging"
+          grep -F "package: name='us.spillerstech.tuldmi.debug' versionCode='2' versionName='0.2.0'" "$RUNNER_TEMP/app.badging"
+          grep -Fx "sdkVersion:'29'" "$RUNNER_TEMP/app.badging"
+          grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/app.badging"
+          grep -Fx "application-debuggable" "$RUNNER_TEMP/app.badging"
+          grep -F "package: name='us.spillerstech.tuldmi.debug.test'" "$RUNNER_TEMP/test.badging"
+          "$tools/zipalign" -c -P 16 4 "$app"
+          mobile/apk-signer.sh "$app" | tee output/signer.sha256
+          mobile/apk-signer.sh output/instrumentation.apk > "$RUNNER_TEMP/test.digest"
+          cmp output/signer.sha256 "$RUNNER_TEMP/test.digest"
+          printf '%s\n' "$GITHUB_SHA" > output/revision.txt
+          cd output
+          sha256sum tuldMi-0.2.0-arm64-phone-test.apk instrumentation.apk revision.txt > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-0.2.0-arm64-phone-test
+          path: output/
+          if-no-files-found: error
+          retention-days: 14
