@@ -26,11 +26,21 @@ public static class McpTestWindows {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder text, int max);
+
     public static bool Visible(int processId) {
         bool visible = false;
         if (!EnumWindows((window, arg) => {
             GetWindowThreadProcessId(window, out uint owner);
-            if (owner == processId && IsWindowVisible(window)) visible = true;
+            if (owner == processId && IsWindowVisible(window)) {
+                var title = new System.Text.StringBuilder(256);
+                var type = new System.Text.StringBuilder(256);
+                GetWindowText(window, title, 256);
+                GetClassName(window, type, 256);
+                Console.WriteLine("Window: " + window + " " + title + " / " + type);
+                visible = true;
+            }
             return true;
         }, IntPtr.Zero)) throw new InvalidOperationException("Could not enumerate windows");
         return visible;
@@ -114,10 +124,11 @@ try {
     if (-not $ready -or -not [McpTestWindows]::Visible($desktop.Id)) { throw 'Desktop did not initialize a window' }
     # Hide the window without closing the desktop. An accidental single-instance
     # handoff would make that window visible again.
+    Write-Host "Main handle $($desktop.MainWindowHandle)"
     [void][McpTestWindows]::ShowWindowAsync($desktop.MainWindowHandle, 0)
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 1000
         if ($desktop.HasExited) { throw 'Desktop exited while hiding' }
         $visible = [McpTestWindows]::Visible($desktop.Id)
     } until (-not $visible -or [DateTime]::UtcNow -gt $deadline)
