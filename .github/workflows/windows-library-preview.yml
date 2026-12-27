@@ -87,6 +87,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./node_modules/.bin/tauri.cmd build --no-bundle --config src-tauri/tauri.bundle.conf.json @cargoArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Whisper CPU baseline before packaging
+        shell: pwsh
+        run: |
+          $caches = @(Get-ChildItem 'C:/tm-build/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt')
+          if (!$caches.Count) { throw 'Missing Whisper CMake cache' }
+          foreach ($cache in $caches) {
+              $flags = Get-Content -LiteralPath $cache.FullName
+              if ($flags -cnotcontains 'GGML_NATIVE:BOOL=OFF' -or $flags -cnotcontains 'GGML_AVX2:BOOL=ON' -or
+                  $flags -cnotcontains 'GGML_AVX512:BOOL=OFF' -or $flags -match '^GGML_(AVX512.*|AVX_VNNI|AMX_.*):BOOL=ON$') {
+                  throw "Unexpected CPU target in $cache"
+              }
+              $ninja = Join-Path $cache.DirectoryName 'build.ninja'
+              if (!(Select-String -LiteralPath $ninja -SimpleMatch '/arch:AVX2' -Quiet) -or
+                  (Select-String -LiteralPath $ninja -SimpleMatch '/arch:AVX512' -Quiet)) {
+                  throw 'Expected MSVC AVX2 code generation without AVX-512'
+              }
+              Write-Host 'Whisper compiled for AVX2 without native CPU detection.'
+          }
       - name: Verify the Windows loader dependency for this variant
         shell: pwsh
         run: |
