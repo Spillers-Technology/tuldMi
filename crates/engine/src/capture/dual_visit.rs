@@ -64,7 +64,7 @@ impl DualVisitStream {
             let mixed = self.mixer.render(window, [speech_a.iter().copied().fold(0.0, f32::max),
                 speech_b.iter().copied().fold(0.0, f32::max)]);
             self.stems.extend(raw.iter().copied());
-            for (index, frame) in mixed.chunks_exact(FRAME_SAMPLES).enumerate() {
+            for (index, frame) in mixed.as_chunks::<FRAME_SAMPLES>().0.iter().enumerate() {
                 for clip in self.segmenter.push_frame(frame, speech_a[index].max(speech_b[index])) {
                     result.push(self.clip(clip));
                 }
@@ -76,8 +76,8 @@ impl DualVisitStream {
                 self.stem_begin += 1;
             }
         }
-        if flush {
-            for clip in self.segmenter.flush() { result.push(self.clip(clip)); }
+        if flush && let Some(clip) = self.segmenter.flush() {
+            result.push(self.clip(clip));
         }
         result
     }

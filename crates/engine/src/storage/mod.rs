@@ -27,6 +27,9 @@ mod vault;
 #[cfg(test)]
 mod tests;
 
+/// Event ID, start and end timestamps, and any transcript from the previous import.
+type PreviousPhoneClip = (Uuid, i64, i64, Option<String>);
+
 pub const LATEST_SCHEMA: u32 = 5;
 /// Automatic retries for a transcription job before it is marked failed.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -264,7 +267,7 @@ impl Store {
         Ok(visits)
     }
 
-    pub(crate) fn previous_phone_clips(&self, session: Uuid) -> Result<Vec<(Uuid, i64, i64, Option<String>)>> {
+    pub(crate) fn previous_phone_clips(&self, session: Uuid) -> Result<Vec<PreviousPhoneClip>> {
         let conn = self.connection.lock();
         let mut query = conn.prepare("SELECT e.id,e.started_at,e.ended_at,
             CASE WHEN e.status IN ('done','empty') THEN COALESCE((
