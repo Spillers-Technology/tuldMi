@@ -1,0 +1,92 @@
+name: Windows signing rehearsal
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      TULDMI_SIGN_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+      TULDMI_SIGN_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+      TULDMI_SIGN_PROFILE: ${{ vars.SIGNING_PROFILE }}
+      TULDMI_SIGN_EXPECTED_SUBJECT: ${{ vars.SIGNING_EXPECTED_SUBJECT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the original unsigned RC archive before extracting
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'original.zip'
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17938200549/zip"
+          Invoke-WebRequest -Uri $uri -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5317d556dea230021ad4d8f679bdf138e30cebfe137e16efa7e2afed07f4a02c') { throw 'Unrecognized RC archive' }
+          $original = Join-Path $env:RUNNER_TEMP 'original'
+          Expand-Archive $zip $original
+          $file = Get-Item -LiteralPath (Join-Path $original 'tuldmi-mcp-x86_64-pc-windows-msvc.exe')
+          ./scripts/verify-windows-release.ps1 -Files $file.FullName -Unsigned -RequireX64
+          Get-FileHash $file.FullName | Format-List Hash
+          foreach ($name in 'action','manual','control') {
+            $dest = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP $name)
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $dest 'helper.exe')
+          }
+          if (-not $env:TULDMI_SIGN_EXPECTED_SUBJECT) { throw 'Missing publisher' }
+          dotnet --list-runtimes
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Use the exact signing action from Flyw8t v0.5.0
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ runner.temp }}\action
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify publisher and timestamp without executing signed code
+        shell: pwsh
+        run: ./scripts/verify-windows-release.ps1 -Files "$env:RUNNER_TEMP/action/helper.exe" -RequireX64
+      - name: Reproduce the Tauri callback outside the bundler on identical bytes
+        shell: pwsh
+        env:
+          TULDMI_SIGN_CI: '1'
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'original-client.zip'
+          Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg' -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA512).Hash
+          if ([Convert]::ToBase64String([Convert]::FromHexString($hash)) -cne 'BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ==') { throw 'Bad client checksum' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/client"
+          $env:TULDMI_SIGN_DLIB = "$env:RUNNER_TEMP/client/bin/x64/Azure.CodeSigning.Dlib.dll"
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object { [version]($_.Directory.Parent.Name) } -Descending | Select-Object -First 1
+          Write-Host "SDK $($tool.FullName)"
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/sign-windows.ps1 -Files "$env:RUNNER_TEMP/manual/helper.exe"
+          if ($LASTEXITCODE -eq 0) { Write-Host 'Original callback succeeded outside Tauri'; exit 0 }
+          $env:TULDMI_SIGN_DLIB = "$env:LOCALAPPDATA/ArtifactSigning/Microsoft.ArtifactSigning.Client/Microsoft.ArtifactSigning.Client.1.0.128/bin/x64/Azure.CodeSigning.Dlib.dll"
+          if (-not (Test-Path $env:TULDMI_SIGN_DLIB)) { throw 'Reference DLL unavailable' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/sign-windows.ps1 -Files "$env:RUNNER_TEMP/control/helper.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Both manual clients failed' }
+          Write-Host 'Only the client changed for the successful control'
