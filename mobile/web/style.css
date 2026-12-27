@@ -138,5 +138,6 @@ mark { color: var(--tm-accent-text); background: var(--tm-accent-soft); }
 .upgrade-job progress { width: 100%; }
 .microphone-picker { display: grid; gap: .5rem; margin-block: .5rem; }
 .microphone-picker label { display: grid; gap: .25rem; }
+.microphone-picker input { min-width: 0; }
 .input-in-use { display: flex; align-items: center; gap: .4rem; margin-block: .5rem; }
 .input-in-use svg { flex: none; width: 1em; height: 1em; }

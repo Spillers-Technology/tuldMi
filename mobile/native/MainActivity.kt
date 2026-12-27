@@ -148,7 +148,7 @@ class MainActivity : TauriActivity() {
         }
     }
 
-    private fun startMicTest() {
+    private fun startMicTest(receiver: Boolean, receiverId: String) {
         if (session.commands.state != "idle") return
         if (!granted(Manifest.permission.RECORD_AUDIO)) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) {
@@ -158,7 +158,7 @@ class MainActivity : TauriActivity() {
             return
         }
         session.stopPlayback()
-        session.dualMicProbe.start(session.selectedMic)
+        session.dualMicProbe.start(if (receiver) receiverId else session.selectedMic, receiver)
     }
 
     private fun startIfReady() {
@@ -267,7 +267,7 @@ class MainActivity : TauriActivity() {
                             "start", "startManual" -> requestStart(name == "start")
                             "enableAutoResume", "disableAutoResume" -> session.setAutoResume(name == "enableAutoResume")
                             "selectMic" -> session.selectMic(arg)
-                            "startMicTest" -> startMicTest()
+                            "startMicTest", "startReceiverTest" -> startMicTest(name == "startReceiverTest", arg)
                             "stopMicTest" -> session.dualMicProbe.stop()
                             "clearMicTest" -> session.dualMicProbe.clear()
                             "replayPhoneMic", "replayHeadsetMic" -> if (session.commands.state == "idle")

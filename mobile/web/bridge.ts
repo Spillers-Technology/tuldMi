@@ -32,6 +32,9 @@ export interface MicTest {
   state: "idle" | "starting" | "recording" | "complete" | "unavailable";
   message: string | null;
   canReplay: boolean;
+  canReplaySecond?: boolean;
+  channels?: number;
+  detectedChannels?: number;
   phone: { name: string; level: number };
   headset: { name: string; level: number };
 }
@@ -48,7 +51,7 @@ export interface Unlocked {
   state: "idle" | "starting" | "recording" | "paused" | "stopping";
   elapsedMs: number;
   autoResume?: boolean;
-  microphones?: { selected: string; active: string | null; options: { id: string; name: string }[] };
+  microphones?: { selected: string; active: string | null; options: { id: string; name: string; receiver?: boolean }[] };
   micTest?: MicTest;
   error: string | null;
   retentionDays: number;
@@ -62,7 +65,7 @@ type Snapshot = Unlocked | { locked: true; message: string | null };
 type Action = "unlock" | "lock" | "start" | "startManual" | "pause" | "resume" | "stop" | "download" | "retry"
   | "enableAutoResume" | "disableAutoResume"
   | "listMics" | "selectMic"
-  | "startMicTest" | "stopMicTest" | "clearMicTest" | "replayPhoneMic" | "replayHeadsetMic";
+  | "startMicTest" | "startReceiverTest" | "stopMicTest" | "clearMicTest" | "replayPhoneMic" | "replayHeadsetMic"
   | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
   | "downloadSmall" | "downloadLarge" | "upgradeSmall" | "upgradeLarge" | "chargeSmall" | "chargeLarge"
   | "pauseUpgrades" | "playUpgrades" | "retryUpgrade" | "cancelUpgrade";

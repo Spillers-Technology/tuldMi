@@ -505,7 +505,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 "mic": AVAudioApplication.shared.recordPermission == .granted,
                 "notifications": true, "state": state, "elapsedMs": elapsed, "autoResume": autoResume,
                 "micTest": dualMicProbe.snapshot(),
-                "microphones": ["selected": selectedInput ?? "system", "options": microphoneOptions.map { ["id": $0.uid, "name": $0.portName] },
+                "microphones": ["selected": selectedInput ?? "system", "options": microphoneOptions.map { ["id": $0.uid, "name": $0.portName, "receiver": DualMicProbe.isReceiver($0)] },
                                 "active": (state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil) as Any? ?? NSNull()],
                 "error": (errorMessage ?? interruptionNotice) as Any? ?? NSNull(), "retentionDays": settingsDays,
                 "playingId": playingId as Any? ?? NSNull(), "visits": rows,
@@ -522,7 +522,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         web.evaluateJavaScript("void window.TuldMi?.setMicTest(\(allowed ? json : "null"))", completionHandler: nil)
     }
 
-    private func startMicTest() {
+    private func startMicTest(receiver: Bool, receiverId: String) {
         guard state == "idle", !dualMicProbe.busy else { return }
         guard AVAudioApplication.shared.recordPermission == .granted else {
             AVAudioApplication.requestRecordPermission { [weak self] granted in
@@ -534,7 +534,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             return
         }
         stopPlayback()
-        dualMicProbe.start { [weak self] in self?.publishMicTest() }
+        dualMicProbe.start(receiver: receiver, selected: receiver ? receiverId : selectedInput) { [weak self] in self?.publishMicTest() }
     }
 
     func action(_ name: String, argument: String) {
@@ -558,7 +558,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             case "enableAutoResume", "disableAutoResume": setAutoResume(name == "enableAutoResume")
             case "listMics": listMicrophones()
             case "selectMic": selectMicrophone(argument)
-            case "startMicTest": startMicTest()
+            case "startMicTest", "startReceiverTest": startMicTest(receiver: name == "startReceiverTest", receiverId: argument)
             case "stopMicTest": dualMicProbe.stop()
             case "clearMicTest": dualMicProbe.clear()
             case "replayPhoneMic", "replayHeadsetMic":

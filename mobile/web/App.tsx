@@ -132,6 +132,10 @@ function MicrophonePicker({ data, send }: { data: Unlocked; send: Send }) {
 function DualMicTest({ data, send }: { data: Unlocked; send: Send }) {
   const [open, setOpen] = useState(false);
   const [meters, setMeters] = useState<MicTest | null>(null);
+  const [receiver, setReceiver] = useState(false);
+  const [receiverId, selectReceiver] = useState("system");
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
   useEffect(() => {
     if (!open || !window.TuldMi?.micTestSnapshot) return;
     const timer = window.setInterval(() => {
@@ -144,26 +148,44 @@ function DualMicTest({ data, send }: { data: Unlocked; send: Send }) {
   const test = meters ?? data.micTest;
   if (!test) return null;
   const testing = test.state === "starting" || test.state === "recording";
+  const hasRight = !receiver || test.channels !== 1;
+  const receivers = data.microphones?.options.filter(option => option.receiver) ?? [];
   return <Dialog.Root open={open} onOpenChange={next => {
     setOpen(next);
-    if (!next) { setMeters(null); send("clearMicTest"); }
+    if (!next) { setMeters(null); setLeft(""); setRight(""); send("clearMicTest"); }
+    else if (data.microphones) send("listMics");
   }}>
-    <Dialog.Trigger asChild><button className="secondary wide">Test phone and headset mics</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className="secondary wide">Test microphone inputs</button></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="overlay" />
       <Dialog.Content className="sheet">
-        <Dialog.Title>Two-microphone test</Dialog.Title>
-        <Dialog.Description>Make sure everyone agrees to this test. Speak near the phone, then near the headset. Try speaking at the same time at the end. The test audio is cleared when you close this panel.</Dialog.Description>
+        <Dialog.Title>Microphone input test</Dialog.Title>
+        <Dialog.Description>Make sure everyone agrees to this test. Speak into each microphone in turn, then overlap briefly. Closing the test clears its audio.</Dialog.Description>
+        <label>Inputs<select disabled={testing} value={receiver ? "receiver" : "headset"} onChange={event => {
+          setReceiver(event.target.value === "receiver"); setMeters(null); send("clearMicTest");
+        }}><option value="headset">Phone and headset</option><option value="receiver">USB or Lightning receiver</option></select></label>
+        {receiver && <>
+          <label>Receiver<select disabled={testing} value={receiverId} onChange={event => selectReceiver(event.target.value)}>
+            <option value="system">Auto-detect receiver</option>
+            {receivers.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </select></label>
+          {!testing && <button className="secondary" onClick={() => send("listMics")}>Refresh microphones</button>}
+          {test.detectedChannels !== undefined && test.detectedChannels > 2 && <p>{test.detectedChannels} channels detected. This test checks the first two.</p>}
+        </>}
         <div className="microphone-picker">
-          <label>{test.phone.name}<meter value={test.phone.level} min={0} max={1} aria-label="Phone microphone level" /></label>
-          <label>{test.headset.name}<meter value={test.headset.level} min={0} max={1} aria-label="Headset microphone level" /></label>
+          <label>{receiver && test.state === "idle" ? "Receiver channel 1" : test.phone.name}
+            <meter value={test.phone.level} min={0} max={1} aria-label={receiver ? "Receiver channel 1 level" : "Phone microphone level"} /></label>
+          {receiver && <label>{hasRight ? "Left participant" : "Participant"}<input value={left} maxLength={48} onChange={event => setLeft(event.target.value)} /></label>}
+          {hasRight && <label>{receiver && test.state === "idle" ? "Receiver channel 2" : test.headset.name}
+            <meter value={test.headset.level} min={0} max={1} aria-label={receiver ? "Receiver channel 2 level" : "Headset microphone level"} /></label>}
+          {receiver && hasRight && <label>Right participant<input value={right} maxLength={48} onChange={event => setRight(event.target.value)} /></label>}
         </div>
         {test.message && <p role="status">{test.message}</p>}
         {testing ? <button className="stop wide" onClick={() => send("stopMicTest")}><Square />Stop test</button> :
-          <button className="primary wide" onClick={() => send("startMicTest")}><Mic />Start 15-second test</button>}
+          <button className="primary wide" onClick={() => receiver ? send("startReceiverTest", receiverId) : send("startMicTest")}><Mic />Start 15-second test</button>}
         {test.canReplay && <>
-          <button className="secondary wide" onClick={() => send("replayPhoneMic")}><Play />Replay phone mic</button>
-          <button className="secondary wide" onClick={() => send("replayHeadsetMic")}><Play />Replay headset mic</button>
+          <button className="secondary wide" onClick={() => send("replayPhoneMic")}><Play />{receiver ? `Replay ${left.trim() || (hasRight ? "left channel" : "receiver")}` : "Replay phone mic"}</button>
+          {(test.canReplaySecond ?? true) && <button className="secondary wide" onClick={() => send("replayHeadsetMic")}><Play />{receiver ? `Replay ${right.trim() || "right channel"}` : "Replay headset mic"}</button>}
         </>}
         <Dialog.Close asChild><button className="wide">Close</button></Dialog.Close>
       </Dialog.Content>

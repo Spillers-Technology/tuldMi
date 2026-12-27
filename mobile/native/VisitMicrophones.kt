@@ -41,9 +41,13 @@ internal class VisitMicrophones(private val context: Context) {
 
     fun find(id: String): MicrophoneOption? = options().firstOrNull { it.id == id }
 
+    fun isReceiver(input: MicrophoneOption) = input.device.type in setOf(AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+
     fun snapshot(selected: String, activeName: String?): JSONObject = JSONObject().put("selected", selected)
         .put("active", activeName ?: JSONObject.NULL).put("options", JSONArray().apply {
-            for (input in options()) put(JSONObject().put("id", input.id).put("name", name(input.device)))
+            for (input in options()) put(JSONObject().put("id", input.id).put("name", name(input.device))
+                .put("receiver", isReceiver(input)))
         })
 
     fun name(device: AudioDeviceInfo) = when (device.type) {

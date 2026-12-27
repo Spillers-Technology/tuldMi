@@ -229,8 +229,8 @@ it("starts a separate dual mic test explicitly and clears its samples when close
   data.micTest = { state: "idle", message: null, canReplay: false,
     phone: { name: "Phone microphone", level: 0 }, headset: { name: "Headset microphone", level: 0 } };
   render(<App />);
-  click("Test phone and headset mics");
-  expect(screen.getByRole("dialog", { name: "Two-microphone test" })).toBeTruthy();
+  click("Test microphone inputs");
+  expect(screen.getByRole("dialog", { name: "Microphone input test" })).toBeTruthy();
   expect(action).not.toHaveBeenCalled();
   click("Start 15-second test");
   expect(action).toHaveBeenLastCalledWith("startMicTest", "");
@@ -242,4 +242,23 @@ it("starts a separate dual mic test explicitly and clears its samples when close
   expect(action).toHaveBeenLastCalledWith("replayHeadsetMic", "");
   click("Close");
   expect(action).toHaveBeenLastCalledWith("clearMicTest", "");
+});
+
+it("labels individual receiver channels and shows one replay for mono audio", () => {
+  const mic = { state: "idle", message: null, canReplay: false, channels: 2,
+    phone: { name: "Left channel", level: 0 }, headset: { name: "Right channel", level: 0 } } as const;
+  data.micTest = mic;
+  data.microphones = { selected: "system", active: null, options: [{ id: "usb", name: "Lavalier receiver", receiver: true }] };
+  render(<App />);
+  click("Test microphone inputs");
+  fireEvent.change(screen.getByRole("combobox", { name: "Inputs" }), { target: { value: "receiver" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Receiver" }), { target: { value: "usb" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Left participant" }), { target: { value: "Jamie" } });
+  click("Start 15-second test");
+  expect(action).toHaveBeenLastCalledWith("startReceiverTest", "usb");
+  data.micTest = { ...mic, state: "complete", canReplay: true, canReplaySecond: false, channels: 1 };
+  refresh();
+  click("Replay Jamie");
+  expect(action).toHaveBeenLastCalledWith("replayPhoneMic", "");
+  expect(screen.queryByRole("button", { name: "Replay right channel" })).toBeNull();
 });
