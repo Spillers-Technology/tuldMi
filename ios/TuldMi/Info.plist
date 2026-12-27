@@ -15,8 +15,9 @@
     <key>NSCameraUsageDescription</key><string>Scan the pairing code from tuldMi on your desktop.</string>
     <key>NSFaceIDUsageDescription</key><string>Unlock your saved visits.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Send a selected visit to tuldMi on your desktop over your local network.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Record a visit when you tap New visit.</string>
-    <key>UIBackgroundModes</key><array><string>audio</string></array>
+    <key>NSMicrophoneUsageDescription</key><string>Record a visit when you start or resume recording.</string>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>us.spillerstech.tuldmi.transcript-upgrades</string></array>
+    <key>UIBackgroundModes</key><array><string>audio</string><string>processing</string></array>
     <key>UILaunchScreen</key><dict/>
 </dict>
 </plist>

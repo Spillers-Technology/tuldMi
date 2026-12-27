@@ -133,3 +133,6 @@ mark { color: var(--tm-accent-text); background: var(--tm-accent-soft); }
 
 @media (max-height: 500px) { .recorder { position: static; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.upgrade-control { min-height: 52px; }
+.upgrade-job { display: grid; gap: .5rem; margin-top: 1rem; }
+.upgrade-job progress { width: 100%; }

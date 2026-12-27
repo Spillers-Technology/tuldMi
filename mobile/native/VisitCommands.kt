@@ -8,11 +8,13 @@ internal class VisitCommands {
         private set
     @Volatile var pauseRequested = false
         private set
+    private var awaitingMicrophone = false
 
     @Synchronized fun start() {
         check(state == "idle")
         stopRequested = false
         pauseRequested = false
+        awaitingMicrophone = false
         state = "starting"
     }
 
@@ -28,9 +30,30 @@ internal class VisitCommands {
         if (state == "recording" && pauseRequested) state = "paused"
     }
 
+    @Synchronized fun interrupted(autoResumeEligible: Boolean = false) {
+        if (stopRequested) return
+        pauseRequested = true
+        awaitingMicrophone = autoResumeEligible
+        state = "paused"
+    }
+
+    @Synchronized fun disableAutomaticResume() { awaitingMicrophone = false }
+
+    @Synchronized fun recover() {
+        stopRequested = false
+        interrupted()
+    }
+
+    @Synchronized fun resumeIfReady(enabled: Boolean, microphoneReady: Boolean): Boolean {
+        if (!enabled || !microphoneReady || !awaitingMicrophone || state != "paused") return false
+        resume()
+        return true
+    }
+
     @Synchronized fun resume() {
         if (state != "paused") return
         pauseRequested = false
+        awaitingMicrophone = false
         state = "starting"
     }
 

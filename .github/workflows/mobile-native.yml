@@ -1,7 +1,7 @@
 name: Mobile native builds
 on:
   push:
-    branches: [feat/ios-phone-link]
+    branches: [feat/ios-phone-link, feat/mobile-visit-upgrades]
     paths: ['ios/**', 'mobile/**', 'crates/**', 'Cargo.*', '.github/workflows/mobile-native.yml']
   workflow_dispatch:
 permissions:
@@ -53,6 +53,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 2
   android:
+    if: github.ref != 'refs/heads/feat/mobile-visit-upgrades'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:

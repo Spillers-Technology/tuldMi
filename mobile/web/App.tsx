@@ -7,7 +7,7 @@ import {
 import { Logo } from "../../src/components/shell/Logo";
 import { clockSeconds, dayKey, dayLabel, mediaTime, stamp } from "../../src/lib/time";
 import { useVisits } from "./bridge";
-import type { Segment, Send, Unlocked, Visit } from "./bridge";
+import type { Segment, Send, Unlocked, UpgradeModel, Visit } from "./bridge";
 
 export function App() {
   const { data, send } = useVisits();
@@ -56,8 +56,9 @@ function Model({ model, send }: { model: Unlocked["model"]; send: Send }) {
 }
 
 function Recorder({ data, send }: { data: Unlocked; send: Send }) {
+  const [autoResume, setAutoResume] = useState(data.autoResume !== false);
   if (data.state === "idle") return (
-    <Dialog.Root>
+    <Dialog.Root onOpenChange={open => { if (open) setAutoResume(data.autoResume !== false); }}>
       <Dialog.Trigger asChild>
         <button className="primary"><Mic />New visit</button>
       </Dialog.Trigger>
@@ -70,13 +71,14 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
               ? "Open tuldMi to pause or stop."
               : "You can pause or stop from the notification, even while locked."}
           </Dialog.Description>
+          <label className="check"><input type="checkbox" checked={autoResume} onChange={event => setAutoResume(event.target.checked)} />Resume automatically when the microphone is available again</label>
           {(!data.mic || !data.notifications) && <p>
             Allow {(!data.mic && !data.notifications) ? "microphone access and notifications" : !data.mic ? "microphone access" : "notifications"} to begin.
             If prompted, allow access for tuldMi in your phone’s Settings.
           </p>}
           {data.model !== "ready" && <p>Transcription waits for the English model.</p>}
           <Dialog.Close asChild>
-            <button className="primary wide" onClick={() => send("start")}>Confirm and start</button>
+            <button className="primary wide" onClick={() => send(autoResume ? "start" : "startManual")}>Confirm and start</button>
           </Dialog.Close>
           <Dialog.Close asChild><button className="wide">Cancel</button></Dialog.Close>
         </Dialog.Content>
@@ -92,6 +94,9 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
         <time>{mediaTime(data.elapsedMs)}</time>
       </div>
       <small>Visit time includes pauses</small>
+      {state !== "stopping" && data.autoResume !== undefined &&
+        <label className="check"><input type="checkbox" checked={data.autoResume}
+          onChange={event => send(event.target.checked ? "enableAutoResume" : "disableAutoResume")} />Auto-resume after interruptions</label>}
       {state !== "stopping" && <div className="row controls">
         {state === "recording" && <button className="secondary" onClick={() => send("pause")}><Pause />Pause</button>}
         {state === "paused" && <button className="secondary" onClick={() => send("resume")}><Mic />Resume</button>}
@@ -209,6 +214,74 @@ function DeleteVisit({ visit, send }: { visit: Visit; send: Send }) {
   );
 }
 
+const upgradeLabels = { small: "Whisper Small", large: "Whisper Large v3 Turbo" };
+
+function UpgradeVisit({ visit, data, send }: { visit: Visit; data: Unlocked; send: Send }) {
+  const [choice, setModel] = useState<UpgradeModel>("small");
+  const [chargingOnly, setChargingOnly] = useState(true);
+  const models = data.upgradeModels;
+  if (!models) return null;
+  const job = data.upgrades?.jobs.find(job => job.visitId === visit.id);
+  const model = visit.transcriptModel === "small" ? "large" : choice;
+  const name = model === "small" ? "Small" : "Large";
+  const canUpgrade = visit.transcriptModel !== "large";
+  return <section className="panel upgrade">
+    <h2>Transcript model</h2>
+    <p>{visit.transcriptModel ? upgradeLabels[visit.transcriptModel] : "Whisper Tiny English"}</p>
+    {!job && canUpgrade && <Dialog.Root>
+      <Dialog.Trigger asChild><button className="secondary wide">Upgrade whole visit</button></Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="overlay" />
+        <Dialog.Content className="sheet">
+          <Dialog.Title>Upgrade whole visit</Dialog.Title>
+          <Dialog.Description>All saved speech is transcribed again on this phone. The current transcript stays available until the upgrade finishes.</Dialog.Description>
+          <label>Model<select value={model} onChange={e => setModel(e.target.value === "large" ? "large" : "small")}>
+            {visit.transcriptModel !== "small" && <option value="small">Whisper Small · 488 MB</option>}
+            <option value="large">Whisper Large v3 Turbo · 574 MB</option>
+          </select></label>
+          <label className="check"><input type="checkbox" checked={chargingOnly} onChange={e => setChargingOnly(e.target.checked)} />Process only while plugged in</label>
+          {models[model] === "downloading" ? <p role="status">Downloading and verifying the model…</p> : models[model] === "missing" ?
+            <button className="secondary wide" onClick={() => send(`download${name}`)}><Download />Download {name}</button> :
+            <Dialog.Close asChild><button className="primary wide" onClick={() => send(chargingOnly ? `charge${name}` : `upgrade${name}`, visit.id)}>Queue upgrade</button></Dialog.Close>}
+          <Dialog.Close asChild><button className="wide">Close</button></Dialog.Close>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>}
+    {job && <UpgradeQueue data={data} send={send} visitId={visit.id} />}
+  </section>;
+}
+
+function UpgradeQueue({ data, send, visitId }: { data: Unlocked; send: Send; visitId?: number }) {
+  const queue = data.upgrades;
+  const entries = queue?.jobs.filter(job => visitId === undefined || job.visitId === visitId);
+  if (!queue || !entries?.length) return null;
+  return <section className={visitId === undefined ? "panel upgrade" : "upgrade"} aria-label="Transcript upgrades">
+    {visitId === undefined && <h2>Transcript upgrades</h2>}
+    <button className="primary wide upgrade-control" onClick={() => send(queue.paused ? "playUpgrades" : "pauseUpgrades")}>
+      {queue.paused ? <><Play />Resume upgrades</> : <><Pause />Pause upgrades</>}
+    </button>
+    {entries.map(job => {
+      const visit = data.visits.find(visit => visit.id === job.visitId);
+      let status = "Queued";
+      if (job.state === "failed") status = "Upgrade failed. The transcript is still available.";
+      else if (queue.paused) status = job.state === "working" ? "Pausing after this clip" : "Paused";
+      else if (job.chargingOnly && !queue.charging) status = "Waiting for power";
+      else if (data.state !== "idle" && data.state !== "paused") status = "Waiting for the microphone to stop";
+      else if (job.state === "working") status = job.etaMs === null ? "Estimating time…" : `About ${Math.max(1, Math.ceil(job.etaMs / 60_000))} min left`;
+      else if (job.etaMs !== null) status = `Queued · about ${Math.max(1, Math.ceil(job.etaMs / 60_000))} min of processing left`;
+      return <div key={job.visitId} className="upgrade-job">
+        <b>{upgradeLabels[job.model]}</b>{visitId === undefined && visit && <small>{stamp(visit.startedAt)}</small>}
+        <progress value={job.done} max={job.total} aria-label="Upgrade progress" />
+        <small>{job.done} of {job.total} clips · {status}</small>
+        <div className="row">
+          {job.state === "failed" && <button onClick={() => send("retryUpgrade", job.visitId)}>Retry</button>}
+          <button onClick={() => send("cancelUpgrade", job.visitId)}>Cancel upgrade</button>
+        </div>
+      </div>;
+    })}
+  </section>;
+}
+
 function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; send: Send; search: string }) {
   const [plain, setPlain] = useState(false);
   const timeline = useRef<HTMLOListElement>(null);
@@ -232,6 +305,7 @@ function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; s
           <QrCode />{data.sendingVisit ? "Sending visit…" : "Send to desktop"}
         </button>}
       {backlog && <p className="notice">{backlog}. Copy is available after transcription finishes.</p>}
+      {finished && !backlog && visit.segments.length > 0 && <UpgradeVisit visit={visit} data={data} send={send} />}
       {data.state !== "idle" && <p>Stop recording before playback.</p>}
       {!visit.segments.length && <p>No speech saved.</p>}
       <ol className="timeline" ref={timeline}>
@@ -281,6 +355,7 @@ function Journal({ data, send }: { data: Unlocked; send: Send }) {
       }}><ArrowLeft />All visits</button> :
         <div className="row title"><h1>Visits</h1>{idle && <Recorder data={data} send={send} />}</div>}
       {(!visit || data.model !== "ready") && <Model model={data.model} send={send} />}
+      {!visit && <UpgradeQueue data={data} send={send} />}
       {failed && data.model === "ready" &&
         <button className="secondary wide" onClick={() => send("retry")}>Retry failed transcripts</button>}
       {visit ? <Detail key={visit.id} visit={visit} data={data} send={send} search={search.trim()} /> :

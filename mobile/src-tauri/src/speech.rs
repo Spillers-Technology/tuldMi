@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 thread_local! {
     static CAPTURE: RefCell<Option<VisitStream>> = const { RefCell::new(None) };
-    static WHISPER: RefCell<Option<WhisperProvider>> = const { RefCell::new(None) };
+    static WHISPER: RefCell<Option<(String, WhisperProvider)>> = const { RefCell::new(None) };
 }
 
 fn pcm16(s: f32) -> i16 {
@@ -128,13 +128,13 @@ pub extern "system" fn Java_us_spillerstech_tuldmi_NativeSpeech_transcribe(
         let path: String = env.get_string(&path)?.into();
         let pcm = samples(env, input)?;
         let transcript = WHISPER.with_borrow_mut(|cached| -> Result<_> {
-            if cached.is_none() {
-                *cached = Some(WhisperProvider::load(Path::new(&path), "whisper-tiny.en")?);
+            if !cached.as_ref().is_some_and(|(loaded, _)| *loaded == path) {
+                *cached = None;
+                let model = WhisperProvider::load(Path::new(&path), "whisper")?;
+                *cached = Some((path, model));
             }
-            Ok(cached
-                .as_mut()
-                .ok_or("missing model")?
-                .transcribe(&pcm, Some("en"))?)
+            let (_, provider) = cached.as_mut().ok_or("missing model")?;
+            Ok(provider.transcribe(&pcm, Some("en"))?)
         })?;
         let text = transcript
             .segments

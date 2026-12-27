@@ -75,7 +75,7 @@ unsafe extern "C" fn tuldmi_capture_push(
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tuldmi_speech_open(path: *const c_char) -> *mut WhisperProvider {
-    open(|| WhisperProvider::load(Path::new(unsafe { string(path) }?), "whisper-tiny.en").ok())
+    open(|| WhisperProvider::load(Path::new(unsafe { string(path) }?), "whisper").ok())
 }
 
 #[unsafe(no_mangle)]

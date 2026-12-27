@@ -17,6 +17,8 @@ struct PhoneVisit: Codable {
     var endedAt: Int64?
     var interrupted = false
     var segments: [PhoneSegment] = []
+    var transcriptModel: PhoneModel?
+    var upgrade: TranscriptUpgrade?
 
     var savedThrough: Int64 {
         startedAt + (segments.last.map { $0.offsetMs + $0.durationMs } ?? 0)
@@ -101,16 +103,13 @@ final class VisitVault {
                 try manager.removeItem(at: path)
                 return nil
             }
-            var visit = try JSONDecoder().decode(PhoneVisit.self, from: read(id, name: "visit"))
+            let visit = try JSONDecoder().decode(PhoneVisit.self, from: read(id, name: "visit"))
             guard visit.transferId == id else { throw VisitFailure.invalid }
-            if visit.endedAt == nil {
-                visit.endedAt = visit.savedThrough
-                visit.interrupted = true
-                try save(visit)
-            }
             return visit
         }
     }
+
+    func model(_ model: PhoneModel) -> URL { root.appendingPathComponent(model.file) }
 
     func save(_ visit: PhoneVisit) throws {
         try write(JSONEncoder().encode(visit), visit: visit.transferId, name: "visit")

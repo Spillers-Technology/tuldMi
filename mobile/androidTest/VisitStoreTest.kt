@@ -104,7 +104,7 @@ class VisitStoreTest {
         assertFalse(receipt.getBoolean("alreadyReceived"))
     }
 
-    @Test fun processLossRecoversQueueAndMarksVisitInterrupted() {
+    @Test fun processLossRecoversQueueAndLeavesVisitAvailableToResume() {
         val visit = store.begin(old)
         store.update(visit, old + 2_000)
         store.append(visit, 200, 1_000, audio)
@@ -112,8 +112,8 @@ class VisitStoreTest {
         assertTrue(runCatching { store.delete(visit) }.isFailure)
         reopen()
         val row = store.history().getJSONObject(0)
-        assertTrue(row.getBoolean("interrupted"))
-        assertEquals(old + 2_000, row.getLong("endedAt"))
+        assertTrue(row.isNull("endedAt"))
+        assertEquals(Triple(visit, old, old + 2_000), store.recoverOpen())
         assertEquals(pending, checkNotNull(store.next()))
         assertTrue(store.audio(pending).contentEquals(audio))
         store.fail(pending)
@@ -123,9 +123,12 @@ class VisitStoreTest {
         assertTrue(runCatching { store.transcript(visit, false) }.isFailure)
         store.retry()
         store.complete(checkNotNull(store.next()), speech)
+        store.append(visit, 10_000, 1_000, audio)
+        store.complete(checkNotNull(store.next()), "Resumed speech")
+        store.update(visit, old + 11_000, end = true)
         reopen()
-        assertEquals(speech, store.transcript(visit, true))
-        assertEquals("[00:00:00] Unknown speaker: $speech", store.transcript(visit, false))
+        assertEquals("$speech\nResumed speech", store.transcript(visit, true))
+        assertEquals("[00:00:00] Unknown speaker: $speech\n[00:00:10] Unknown speaker: Resumed speech", store.transcript(visit, false))
         for (file in checkNotNull(folder.listFiles())) {
             val data = file.readBytes().toString(Charsets.ISO_8859_1)
             assertFalse(data.contains(speech))
@@ -136,6 +139,45 @@ class VisitStoreTest {
         store.expire(1)
         assertEquals(0, store.history().length())
         assertTrue(runCatching { store.audio(pending) }.isFailure)
+    }
+
+    @Test fun upgradeRestartsFromCheckpointAndReplacesTheWholeTranscriptTogether() {
+        val visit = store.begin(old)
+        repeat(2) { store.append(visit, it * 2_000L, 1_000, audio) }
+        store.update(visit, old + 4_000, end = true)
+        store.complete(checkNotNull(store.next()), "Original one")
+        store.complete(checkNotNull(store.next()), "Original two")
+        store.queueUpgrade(visit, PhoneModel.LARGE, chargingOnly = true)
+        assertNull(store.nextUpgrade(onPower = false))
+        val first = checkNotNull(store.nextUpgrade(onPower = true))
+        store.saveUpgrade(first, "Replacement one", 2_000)
+        reopen()
+        assertEquals("Original one\nOriginal two", store.transcript(visit, true))
+        assertEquals(2_000.0, store.upgradeSnapshot(null).getJSONObject(0).getDouble("etaMs"), 0.0)
+        val second = checkNotNull(store.nextUpgrade(onPower = true))
+        assertTrue(first.segment != second.segment)
+        store.saveUpgrade(second, null, 3_000)
+        assertNull(store.nextUpgrade(onPower = true))
+        store.editUpgrade(visit, retry = true)
+        assertEquals(second, store.nextUpgrade(onPower = true))
+        store.saveUpgrade(second, "Replacement two", 3_000)
+        assertEquals("Replacement one\nReplacement two", store.transcript(visit, true))
+        assertEquals("large", store.history().getJSONObject(0).getString("transcriptModel"))
+        assertEquals(0, store.upgradeSnapshot(null).length())
+    }
+
+    @Test fun cancelledUpgradeCannotReplaceTheTranscriptOrWriteIntoANewJob() {
+        val visit = store.begin(old)
+        store.append(visit, 0, 1_000, audio)
+        store.update(visit, old + 2_000, end = true)
+        store.complete(checkNotNull(store.next()), speech)
+        store.queueUpgrade(visit, PhoneModel.SMALL, chargingOnly = false)
+        val stale = checkNotNull(store.nextUpgrade(onPower = false))
+        store.editUpgrade(visit, retry = false)
+        store.queueUpgrade(visit, PhoneModel.LARGE, chargingOnly = false)
+        store.saveUpgrade(stale, "Stale result", 2_000)
+        assertEquals(speech, store.transcript(visit, true))
+        assertEquals(PhoneModel.LARGE, store.nextUpgrade(onPower = false)?.model)
     }
 
     @Test fun deleteDuringInferenceCannotRepublishDeletedVisit() {

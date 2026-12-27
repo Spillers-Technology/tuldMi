@@ -14,6 +14,18 @@ export interface Visit {
   endedAt: number | null;
   interrupted: boolean;
   segments: Segment[];
+  transcriptModel?: UpgradeModel;
+}
+
+export type UpgradeModel = "small" | "large";
+export interface UpgradeJob {
+  visitId: number;
+  model: UpgradeModel;
+  chargingOnly: boolean;
+  total: number;
+  done: number;
+  etaMs: number | null;
+  state: "waiting" | "working" | "failed";
 }
 
 export interface Unlocked {
@@ -27,15 +39,21 @@ export interface Unlocked {
   sendingVisit?: boolean;
   state: "idle" | "starting" | "recording" | "paused" | "stopping";
   elapsedMs: number;
+  autoResume?: boolean;
   error: string | null;
   retentionDays: number;
   playingId: number | null;
   visits: Visit[];
+  upgrades?: { paused: boolean; charging: boolean; jobs: UpgradeJob[] };
+  upgradeModels?: Record<UpgradeModel, Unlocked["model"]>;
 }
 
 type Snapshot = Unlocked | { locked: true; message: string | null };
-type Action = "unlock" | "lock" | "start" | "pause" | "resume" | "stop" | "download" | "retry"
-  | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop";
+type Action = "unlock" | "lock" | "start" | "startManual" | "pause" | "resume" | "stop" | "download" | "retry"
+  | "enableAutoResume" | "disableAutoResume"
+  | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
+  | "downloadSmall" | "downloadLarge" | "upgradeSmall" | "upgradeLarge" | "chargeSmall" | "chargeLarge"
+  | "pauseUpgrades" | "playUpgrades" | "retryUpgrade" | "cancelUpgrade";
 
 declare global {
   interface Window {

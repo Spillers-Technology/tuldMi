@@ -8,25 +8,33 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 internal data class SpeechClip(val offsetMs: Long, val pcm: ShortArray)
 
+internal enum class PhoneModel(val key: String, val file: String, val bytes: Long, val hash: String) {
+    TINY("tiny", "ggml-tiny.en.bin", 77_704_715, "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"),
+    SMALL("small", "ggml-small.en.bin", 487_614_201, "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"),
+    LARGE("large", "ggml-large-v3-turbo-q5_0.bin", 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2");
+
+    companion object {
+        fun from(key: String) = entries.first { it.key == key }
+    }
+}
+
 internal object NativeSpeech {
     private const val VAD = "ggml-silero-v6.2.0.bin"
-    private const val MODEL = "ggml-tiny.en.bin"
     private const val URL_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
-    private val downloading = AtomicBoolean()
+    @Volatile private var downloading: PhoneModel? = null
     @Volatile var failure: String? = null
         private set
 
-    fun model(context: Context) = File(context.noBackupFilesDir, MODEL)
+    fun model(context: Context, model: PhoneModel = PhoneModel.TINY) = File(context.noBackupFilesDir, model.file)
 
-    fun status(context: Context) = when {
-        downloading.get() -> "downloading"
-        model(context).isFile -> "ready"
+    fun status(context: Context, model: PhoneModel = PhoneModel.TINY) = when {
+        downloading == model -> "downloading"
+        model(context, model).isFile -> "ready"
         else -> "missing"
     }
 
@@ -56,23 +64,23 @@ internal object NativeSpeech {
         }
     }
 
-    fun download(context: Context) {
+    @Synchronized fun download(context: Context, model: PhoneModel = PhoneModel.TINY) {
         val app = context.applicationContext
-        if (model(app).exists() || !downloading.compareAndSet(false, true)) return
+        val destination = model(app, model)
+        if (destination.exists() || downloading != null) return
+        downloading = model
         failure = null
         thread(name = "whisper-install") {
             try {
-                check(app.noBackupFilesDir.usableSpace > 100_000_000)
-                val connection = URL(URL_BASE + MODEL).openConnection() as HttpsURLConnection
+                check(app.noBackupFilesDir.usableSpace > model.bytes + 24_000_000)
+                val connection = URL(URL_BASE + model.file).openConnection() as HttpsURLConnection
                 try {
                     connection.connectTimeout = 15000
                     connection.readTimeout = 30000
                     connection.useCaches = false
                     check(connection.responseCode == 200 && connection.url.protocol == "https")
                     connection.inputStream.use {
-                        // Match the desktop engine's pinned Whisper Tiny English catalog entry.
-                        install(it, model(app), 77_704_715,
-                            "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f")
+                        install(it, destination, model.bytes, model.hash)
                     }
                 } finally {
                     connection.disconnect()
@@ -81,7 +89,7 @@ internal object NativeSpeech {
             } catch (_: Exception) {
                 failure = "Could not install the verified model. Check network and storage, then retry."
             } finally {
-                downloading.set(false)
+                downloading = null
             }
         }
     }

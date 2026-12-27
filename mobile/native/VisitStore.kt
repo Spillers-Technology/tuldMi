@@ -72,8 +72,10 @@ private class VisitCipher(database: SQLiteDatabase, alias: String, allowCreate: 
     }
 }
 
+internal data class UpgradeClip(val job: Long, val segment: Long, val model: PhoneModel, val durationMs: Long)
+
 internal class VisitStore(context: Context, private val alias: String = "tuldmi-visits-v1") : SQLiteOpenHelper(
-    context, File(context.noBackupFilesDir, "visits.db").path, null, 1,
+    context, File(context.noBackupFilesDir, "visits.db").path, null, 2,
     // Never let Android's default handler erase an unreadable recording queue.
     { throw SQLiteDatabaseCorruptException("Visit storage unavailable") },
 ) {
@@ -105,13 +107,26 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
             status TEXT NOT NULL, detail BLOB NOT NULL, audio BLOB NOT NULL)""")
         db.execSQL("CREATE INDEX by_visit ON segments(visit,id)")
         db.execSQL("CREATE INDEX by_status ON segments(status,id)")
+        createUpgradeTables(db)
         // SQLiteOpenHelper commits the vault with the schema. Opening an existing
         // schema never provisions a new key, even when every visit was deleted.
         VisitCipher(db, alias, allowCreate = true)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported visit database")
+        check(oldVersion == 1 && newVersion == 2) { "Unsupported visit database" }
+        createUpgradeTables(db)
+    }
+
+    private fun createUpgradeTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE upgrades(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, visit INTEGER NOT NULL UNIQUE REFERENCES visits(id) ON DELETE CASCADE,
+            model TEXT NOT NULL, charging INTEGER NOT NULL, total INTEGER NOT NULL, audio_ms INTEGER NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0, processed_ms INTEGER NOT NULL DEFAULT 0,
+            wall_ms INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("""CREATE TABLE upgraded_segments(
+            job INTEGER NOT NULL REFERENCES upgrades(id) ON DELETE CASCADE,
+            segment INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE, text BLOB NOT NULL)""")
     }
 
     private fun <T> transaction(block: () -> T): T {
@@ -142,20 +157,24 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         return rows
     }
 
+    private fun header(id: Long): JSONObject = db.rawQuery("SELECT header FROM visits WHERE id=?",
+        arrayOf(id.toString())).use {
+        check(it.moveToFirst()) { "This visit was deleted." }
+        unpack("visit:$id", it.getBlob(0))
+    }
+
     init {
-        // Only a fresh process creates this singleton. Recover the last durable
-        // heartbeat without restarting the microphone or inventing an end time.
         transaction {
             db.execSQL("UPDATE segments SET status='queued' WHERE status='processing'")
-            for (row in headers()) if (row.isNull("endedAt")) {
-                // A final committed segment can extend beyond the last heartbeat.
-                val end = segments(row.getLong("id")).maxOfOrNull {
-                    row.getLong("startedAt") + it.getLong("offsetMs") + it.getLong("durationMs")
-                } ?: 0L
-                row.put("endedAt", maxOf(end, row.getLong("last"))).put("interrupted", true)
-                save(row.getLong("id"), row)
-            }
         }
+    }
+
+    @Synchronized fun recoverOpen(): Triple<Long, Long, Long>? = transaction {
+        val row = headers().firstOrNull { it.isNull("endedAt") } ?: return@transaction null
+        val id = row.getLong("id")
+        val start = row.getLong("startedAt")
+        val savedThrough = segments(id).maxOfOrNull { start + it.getLong("offsetMs") + it.getLong("durationMs") } ?: start
+        Triple(id, start, maxOf(savedThrough, row.getLong("last")))
     }
 
     @Synchronized fun begin(start: Long): Long = transaction {
@@ -166,10 +185,7 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
     }
 
     @Synchronized fun update(id: Long, time: Long, end: Boolean = false, interrupted: Boolean = false) {
-        val header = db.rawQuery("SELECT header FROM visits WHERE id=?", arrayOf(id.toString())).use {
-            check(it.moveToFirst())
-            unpack("visit:$id", it.getBlob(0))
-        }
+        val header = header(id)
         header.put("last", time)
         if (end) header.put("endedAt", time).put("interrupted", interrupted)
         save(id, header)
@@ -218,6 +234,85 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         db.execSQL("UPDATE segments SET status='failed' WHERE id=?", arrayOf(id))
 
     @Synchronized fun retry() = db.execSQL("UPDATE segments SET status='queued' WHERE status='failed'")
+
+    @Synchronized fun queueUpgrade(visit: Long, model: PhoneModel, chargingOnly: Boolean) = transaction {
+        val row = header(visit)
+        check(!row.isNull("endedAt"))
+        val current = row.optString("transcriptModel", PhoneModel.TINY.key)
+        check(model == PhoneModel.LARGE && current != model.key || model == PhoneModel.SMALL && current == PhoneModel.TINY.key)
+        val clips = segments(visit)
+        check(clips.isNotEmpty() && clips.all { it.getString("status") == "done" })
+        db.execSQL("INSERT INTO upgrades(visit,model,charging,total,audio_ms) VALUES(?,?,?,?,?)",
+            arrayOf(visit, model.key, if (chargingOnly) 1 else 0, clips.size, clips.sumOf { it.getLong("durationMs") }))
+    }
+
+    @Synchronized fun editUpgrade(visit: Long, retry: Boolean) {
+        if (retry) db.execSQL("UPDATE upgrades SET failed=0 WHERE visit=?", arrayOf(visit))
+        else db.delete("upgrades", "visit=?", arrayOf(visit.toString()))
+    }
+
+    @Synchronized fun hasUpgrades(): Boolean =
+        db.rawQuery("SELECT 1 FROM upgrades WHERE failed=0 LIMIT 1", null).use { it.moveToFirst() }
+
+    @Synchronized fun upgradeSnapshot(running: Long?): JSONArray = JSONArray().apply {
+        db.rawQuery("SELECT * FROM upgrades ORDER BY id", null).use { rows ->
+            while (rows.moveToNext()) {
+                fun number(name: String) = rows.getLong(rows.getColumnIndexOrThrow(name))
+                val processed = number("processed_ms")
+                val eta = if (processed > 0) number("wall_ms").toDouble() * (number("audio_ms") - processed) / processed else null
+                put(JSONObject().put("visitId", number("visit"))
+                    .put("model", rows.getString(rows.getColumnIndexOrThrow("model")))
+                    .put("chargingOnly", number("charging") != 0L).put("total", number("total"))
+                    .put("done", number("done")).put("etaMs", eta ?: JSONObject.NULL)
+                    .put("state", when {
+                        number("failed") != 0L -> "failed"
+                        number("id") == running -> "working"
+                        else -> "waiting"
+                    }))
+            }
+        }
+    }
+
+    @Synchronized fun nextUpgrade(onPower: Boolean): UpgradeClip? = db.rawQuery("""SELECT u.id,u.model,s.id,s.visit,s.detail
+        FROM upgrades u JOIN segments s ON s.visit=u.visit LEFT JOIN upgraded_segments r ON r.segment=s.id
+        WHERE u.failed=0 AND (u.charging=0 OR ?=1) AND r.segment IS NULL ORDER BY u.id,s.id LIMIT 1""",
+        arrayOf(if (onPower) "1" else "0")).use {
+        if (!it.moveToFirst()) return@use null
+        val segment = it.getLong(2)
+        val detail = unpack("detail:${it.getLong(3)}:$segment", it.getBlob(4))
+        UpgradeClip(it.getLong(0), segment, PhoneModel.from(it.getString(1)), detail.getLong("durationMs"))
+    }
+
+    @Synchronized fun saveUpgrade(clip: UpgradeClip, text: String?, ms: Long) = transaction {
+        val row = db.rawQuery("SELECT visit,done,total FROM upgrades WHERE id=?", arrayOf(clip.job.toString())).use {
+            if (!it.moveToFirst()) return@transaction
+            Triple(it.getLong(0), it.getInt(1), it.getInt(2))
+        }
+        if (text == null) {
+            db.execSQL("UPDATE upgrades SET failed=1 WHERE id=?", arrayOf(clip.job))
+            return@transaction
+        }
+        db.execSQL("INSERT INTO upgraded_segments VALUES(?,?,?)", arrayOf(clip.job, clip.segment,
+            cipher.seal("upgrade:${clip.job}:${clip.segment}", text.toByteArray(Charsets.UTF_8))))
+        if (row.second + 1 < row.third) {
+            db.execSQL("UPDATE upgrades SET done=done+1,processed_ms=processed_ms+?,wall_ms=wall_ms+? WHERE id=?",
+                arrayOf(clip.durationMs, ms.coerceAtLeast(1), clip.job))
+            return@transaction
+        }
+        db.rawQuery("""SELECT s.id,s.detail,r.text FROM upgraded_segments r JOIN segments s ON s.id=r.segment
+            WHERE r.job=?""", arrayOf(clip.job.toString())).use {
+            while (it.moveToNext()) {
+                val id = it.getLong(0)
+                val label = "detail:${row.first}:$id"
+                val replacement = cipher.open("upgrade:${clip.job}:$id", it.getBlob(2)).toString(Charsets.UTF_8)
+                val detail = unpack(label, it.getBlob(1)).put("text", replacement)
+                db.execSQL("UPDATE segments SET detail=? WHERE id=?",
+                    arrayOf(cipher.seal(label, detail.toString().toByteArray()), id))
+            }
+        }
+        save(row.first, header(row.first).put("transcriptModel", clip.model.key))
+        db.delete("upgrades", "id=?", arrayOf(clip.job.toString()))
+    }
 
     private fun segments(visit: Long): List<JSONObject> {
         val rows = mutableListOf<JSONObject>()
@@ -297,7 +392,8 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         for (visit in headers()) {
             if (visit.isNull("endedAt") || visit.getLong("endedAt") >= cutoff) continue
             db.execSQL("""DELETE FROM visits WHERE id=? AND NOT EXISTS
-                (SELECT 1 FROM segments WHERE visit=visits.id AND status!='done')""",
+                (SELECT 1 FROM segments WHERE visit=visits.id AND status!='done')
+                AND NOT EXISTS (SELECT 1 FROM upgrades WHERE visit=visits.id)""",
                 arrayOf(visit.getLong("id")))
         }
     }

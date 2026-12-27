@@ -28,6 +28,7 @@ class MainActivity : TauriActivity() {
     @Volatile private var message: String? = null
     private var authenticating = false
     private var startOnResume = false
+    private var automaticallyResumeVisit = true
     private var browser: WebView? = null
     private var coverGeneration = 0L
     private var scanner: Dialog? = null
@@ -65,6 +66,7 @@ class MainActivity : TauriActivity() {
         super.onResume()
         visible = true
         if (allowed()) browser?.alpha = 1f
+        if (allowed()) session.kick()
         if (startOnResume) startIfReady()
         pendingScan?.let { id ->
             pendingScan = null
@@ -114,8 +116,14 @@ class MainActivity : TauriActivity() {
             unlocked = result?.resultCode == RESULT_OK && keyguard.isDeviceSecure && !keyguard.isDeviceLocked
             message = if (unlocked) null else "Visits are still locked."
             if (unlocked) {
-                if (visible) browser?.alpha = 1f
-                session.kick()
+                try {
+                    session.recover()
+                    if (visible) browser?.alpha = 1f
+                    session.kick()
+                } catch (_: Exception) {
+                    unlocked = false
+                    message = "Cannot open encrypted visits. Check storage and unlock again."
+                }
             }
         }
     }
@@ -123,7 +131,9 @@ class MainActivity : TauriActivity() {
     private fun granted(permission: String) =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun requestStart() {
+    private fun requestStart(autoResume: Boolean) {
+        if (session.commands.state != "idle") return
+        automaticallyResumeVisit = autoResume
         val missing = buildList {
             if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
@@ -140,7 +150,7 @@ class MainActivity : TauriActivity() {
         startOnResume = false
         if (!allowed()) return
         try {
-            session.start()
+            session.start(automaticallyResumeVisit)
         } catch (_: Exception) {
             message = "Visit could not start. Check microphone and notification access."
         }
@@ -215,6 +225,8 @@ class MainActivity : TauriActivity() {
                     .put("mic", granted(Manifest.permission.RECORD_AUDIO))
                     .put("notifications", checkNotNull(getSystemService(NotificationManager::class.java)).areNotificationsEnabled())
                     .put("model", NativeSpeech.status(applicationContext))
+                    .put("upgradeModels", JSONObject().put("small", NativeSpeech.status(applicationContext, PhoneModel.SMALL))
+                        .put("large", NativeSpeech.status(applicationContext, PhoneModel.LARGE)))
                     .put("message", message ?: NativeSpeech.failure ?: JSONObject.NULL)
                     .toString()
                 if (allowed()) result else locked()
@@ -234,11 +246,18 @@ class MainActivity : TauriActivity() {
                         message = null
                         when (name) {
                             "lock" -> lock()
-                            "start" -> requestStart()
+                            "start", "startManual" -> requestStart(name == "start")
+                            "enableAutoResume", "disableAutoResume" -> session.setAutoResume(name == "enableAutoResume")
                             "pause" -> session.pause()
                             "resume" -> session.resume()
                             "stop" -> session.stop()
                             "download" -> NativeSpeech.download(applicationContext)
+                            "downloadSmall" -> NativeSpeech.download(applicationContext, PhoneModel.SMALL)
+                            "downloadLarge" -> NativeSpeech.download(applicationContext, PhoneModel.LARGE)
+                            "upgradeSmall", "chargeSmall" -> session.queueUpgrade(arg.toLong(), PhoneModel.SMALL, name == "chargeSmall")
+                            "upgradeLarge", "chargeLarge" -> session.queueUpgrade(arg.toLong(), PhoneModel.LARGE, name == "chargeLarge")
+                            "pauseUpgrades", "playUpgrades" -> session.pauseUpgrades(name == "pauseUpgrades")
+                            "retryUpgrade", "cancelUpgrade" -> session.editUpgrade(arg.toLong(), name == "retryUpgrade")
                             "retry" -> session.retry()
                             "delete" -> session.delete(arg.toLong())
                             "retention" -> session.retention(arg.toInt())

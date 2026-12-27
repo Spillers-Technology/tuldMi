@@ -2,7 +2,7 @@ name: Android x86_64 test APKs
 on:
   workflow_dispatch:
   push:
-    branches: ['release/**', 'feat/ios-phone-link']
+    branches: ['release/**', 'feat/ios-phone-link', 'feat/mobile-visit-upgrades']
     paths:
       - '.github/workflows/android-emulator.yml'
       - 'mobile/**'
@@ -118,7 +118,7 @@ jobs:
           retention-days: 5
 
   instrumentation:
-    if: github.ref != 'refs/heads/feat/ios-phone-link'
+    if: github.ref != 'refs/heads/feat/ios-phone-link' && github.ref != 'refs/heads/feat/mobile-visit-upgrades'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20

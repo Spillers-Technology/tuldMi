@@ -1,4 +1,5 @@
 import AVFoundation
+import BackgroundTasks
 import CryptoKit
 import LocalAuthentication
 import UIKit
@@ -7,13 +8,22 @@ import WebKit
 
 @main
 final class PhoneApp: UIResponder, UIApplicationDelegate {
+    fileprivate static let upgradeTask = "us.spillerstech.tuldmi.transcript-upgrades"
     var window: UIWindow?
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = VisitController()
+        let controller = VisitController()
+        window.rootViewController = controller
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.upgradeTask, using: .main) { [weak controller] task in
+            guard let controller, let processing = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            controller.runBackgroundUpgrade(processing)
+        }
         window.makeKeyAndVisible()
         self.window = window
         return true
@@ -74,6 +84,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var lastMessage: String?
     private var errorMessage: String?
     private var interruptionNotice: String?
+    private var awaitingInterruptionEnd = false
+    private var resumeRecommended = false
+    private var autoResume: Bool { (UserDefaults.standard.object(forKey: "autoResumeVisit") as? Bool) ?? true }
     private var audioSaveTask = UIBackgroundTaskIdentifier.invalid
     private var vault: VisitVault?
     private var visits: [PhoneVisit] = []
@@ -87,7 +100,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var playback: (AVAudioEngine, AVAudioPlayerNode)?
     private let worker = DispatchQueue(label: "tuldmi.speech", qos: .utility)
     private var processing = false
-    private var downloading = false
+    private var downloading: PhoneModel?
+    private var upgradeRunning: UUID?
+    private var backgroundUpgrade: BGProcessingTask?
+    private var recoveredMs: Int64 = 0
+    private var upgradesPaused: Bool { UserDefaults.standard.bool(forKey: "upgradesPaused") }
+    private var onPower: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
     private var pendingStart = false
     private var pendingScan: Int64?
     private var scanning: (DataScannerViewController, Int64)?
@@ -150,6 +168,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         loadPage()
 
         let notifications = NotificationCenter.default
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        notifications.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryStateDidChangeNotification, object: nil)
         notifications.addObserver(self, selector: #selector(mask), name: UIApplication.willResignActiveNotification, object: nil)
         notifications.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
         notifications.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -157,7 +177,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         notifications.addObserver(self, selector: #selector(audioChanged(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if self.elapsed >= 3_600_000 { self.finish(interrupted: false) }
+            if self.state == "recording" && self.elapsed - self.recoveredMs >= 3_600_000 { self.finish(interrupted: false) }
             self.publish()
         }
     }
@@ -249,6 +269,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             scanning = nil
         }
         lock()
+        scheduleUpgrades()
     }
 
     @objc private func foreground() {
@@ -262,20 +283,57 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             openScanner(pendingScan)
         }
         revealPage()
+        kick()
         publish()
     }
 
     @objc private func interrupted(_ notification: Notification) {
-        guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                == AVAudioSession.InterruptionType.began.rawValue
-        else { return }
-        pause(afterInterruption: true)
+        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            guard state == "recording" || state == "stopping" && interruptionNotice != nil else { return }
+            awaitingInterruptionEnd = autoResume
+            resumeRecommended = false
+            pause(afterInterruption: true)
+        case .ended:
+            guard awaitingInterruptionEnd else { return }
+            awaitingInterruptionEnd = false
+            let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            resumeRecommended = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+            resumeAutomaticallyIfReady()
+        @unknown default: break
+        }
+    }
+
+    private func resumeAutomaticallyIfReady() {
+        guard state == "paused", autoResume, resumeRecommended else { return }
+        resumeRecommended = false
+        do { try resume() }
+        catch { interruptionNotice = "The microphone is still unavailable. Tap Resume when you’re ready." }
+        publish()
+    }
+
+    private func setAutoResume(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "autoResumeVisit")
+        if !enabled {
+            awaitingInterruptionEnd = false
+            resumeRecommended = false
+        }
     }
 
     @objc private func audioChanged(_ notification: Notification) {
-        if let capture, state == "recording", capture.ownsEngine(notification.object) {
-            pause(afterInterruption: true)
+        guard let engine = notification.object as? AVAudioEngine else { return }
+        DispatchQueue.main.async { [weak self, weak engine] in
+            if let self, let engine, self.capture?.ownsEngine(engine) == true {
+                self.pause(afterInterruption: true)
+            }
         }
+    }
+
+    @objc private func powerChanged() {
+        kick()
+        publish()
     }
 
     private func lock() {
@@ -335,12 +393,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard pendingUnlock, UIApplication.shared.applicationState == .active else { return }
         pendingUnlock = false
         do {
-            if vault == nil {
-                let vault = try VisitVault()
-                visits = try vault.load()
-                self.vault = vault
-                nextId = visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
-            }
+            try loadLibrary()
             unlocked = true
             lastMessage = nil
             diagnosePage("visit library unlocked")
@@ -351,6 +404,21 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         }
         publish()
         revealPage()
+    }
+
+    private func loadLibrary() throws {
+        guard vault == nil else { return }
+        let vault = try VisitVault()
+        visits = try vault.load().sorted { $0.id < $1.id }
+        self.vault = vault
+        nextId = visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
+        if let visit = visits.last(where: { $0.endedAt == nil }) {
+            activeId = visit.id
+            recoveredMs = max(visit.savedThrough, Int64(Date.now.timeIntervalSince1970 * 1_000)) - visit.startedAt
+            origin = ContinuousClock.now
+            state = "paused"
+            interruptionNotice = "Visit recovered. Resume recording when you’re ready."
+        }
     }
 
     private func publish() {
@@ -368,14 +436,18 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 return [
                     "id": visit.id, "startedAt": visit.startedAt, "endedAt": visit.endedAt as Any? ?? NSNull(),
                     "interrupted": visit.interrupted, "segments": clips,
+                    "transcriptModel": visit.transcriptModel?.rawValue as Any? ?? NSNull(),
                 ]
             }
-            let model = vault.map { FileManager.default.fileExists(atPath: $0.model.path) } == true
             value.merge([
                 "platform": "ios", "phoneTransfer": true, "sendingVisit": sending,
-                "model": downloading ? "downloading" : model ? "ready" : "missing",
+                "model": modelStatus(.tiny),
+                "upgradeModels": ["small": modelStatus(.small), "large": modelStatus(.large)],
+                "upgrades": ["paused": upgradesPaused, "charging": onPower, "jobs": visits.compactMap { visit in
+                    visit.upgrade.map { $0.snapshot(visit, running: upgradeRunning == $0.id) }
+                }],
                 "mic": AVAudioApplication.shared.recordPermission == .granted,
-                "notifications": true, "state": state, "elapsedMs": elapsed,
+                "notifications": true, "state": state, "elapsedMs": elapsed, "autoResume": autoResume,
                 "error": (errorMessage ?? interruptionNotice) as Any? ?? NSNull(), "retentionDays": settingsDays,
                 "playingId": playingId as Any? ?? NSNull(), "visits": rows,
             ]) { _, latest in latest }
@@ -400,11 +472,22 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         do {
             switch name {
             case "lock": lock()
-            case "start": requestStart()
+            case "start", "startManual":
+                if state == "idle" { setAutoResume(name == "start"); requestStart() }
+            case "enableAutoResume", "disableAutoResume": setAutoResume(name == "enableAutoResume")
             case "pause": pause()
             case "resume": try resume()
             case "stop": finish(interrupted: false)
-            case "download": download()
+            case "download": download(.tiny)
+            case "downloadSmall": download(.small)
+            case "downloadLarge": download(.large)
+            case "upgradeSmall", "chargeSmall": if let id { try queueUpgrade(id, model: .small, chargingOnly: name == "chargeSmall") }
+            case "upgradeLarge", "chargeLarge": if let id { try queueUpgrade(id, model: .large, chargingOnly: name == "chargeLarge") }
+            case "pauseUpgrades", "playUpgrades":
+                UserDefaults.standard.set(name == "pauseUpgrades", forKey: "upgradesPaused")
+                scheduleUpgrades()
+                kick()
+            case "retryUpgrade", "cancelUpgrade": if let id { try editUpgrade(id, retry: name == "retryUpgrade") }
             case "retry": try retry()
             case "delete": if let id { try delete(id) }
             case "retention":
@@ -429,7 +512,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var elapsed: Int64 {
         guard let origin else { return 0 }
         let parts = origin.duration(to: ContinuousClock.now).components
-        return parts.seconds * 1_000 + parts.attoseconds / 1_000_000_000_000_000
+        return recoveredMs + parts.seconds * 1_000 + parts.attoseconds / 1_000_000_000_000_000
     }
 
     private func requestStart() {
@@ -461,6 +544,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             visits.append(visit)
             activeId = visit.id
             origin = ContinuousClock.now
+            recoveredMs = 0
             state = "paused"
             try resume()
         } catch {
@@ -485,6 +569,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         self.capture = capture
         state = "recording"
         interruptionNotice = nil
+        awaitingInterruptionEnd = false
+        resumeRecommended = false
     }
 
     private func record(_ clips: [(Int64, Int64, Data)], visitId: Int64, base: Int64) {
@@ -528,6 +614,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.state = "paused"
             self.publish()
             self.endAudioSave()
+            self.resumeAutomaticallyIfReady()
         }
     }
 
@@ -546,8 +633,11 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.capture = nil
             self.activeId = nil
             self.origin = nil
+            self.recoveredMs = 0
             self.state = "idle"
             self.interruptionNotice = nil
+            self.awaitingInterruptionEnd = false
+            self.resumeRecommended = false
             self.kick()
             self.publish()
             self.endAudioSave()
@@ -564,7 +654,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard let vault, settingsDays != 0 else { return }
         let cutoff = Int64(Date.now.timeIntervalSince1970 * 1_000) - Int64(settingsDays) * 86_400_000
         visits.removeAll { visit in
-            guard let end = visit.endedAt, end < cutoff, visit.segments.allSatisfy({ $0.status == "done" })
+            guard let end = visit.endedAt, end < cutoff, visit.upgrade == nil, visit.segments.allSatisfy({ $0.status == "done" })
             else { return false }
             do { try vault.remove(visit); return true }
             catch { return false }
@@ -577,6 +667,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         stopPlayback()
         try vault.remove(visits[index])
         visits.remove(at: index)
+        scheduleUpgrades()
     }
 
     private func retry() throws {
@@ -594,28 +685,155 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     private var processingClip: Int64?
     private var speechModel: OpaquePointer?
+    private var loadedModel: URL?
+
+    private func modelStatus(_ model: PhoneModel) -> String {
+        if downloading == model { return "downloading" }
+        guard let vault, FileManager.default.fileExists(atPath: vault.model(model).path) else { return "missing" }
+        return "ready"
+    }
+
+    private func queueUpgrade(_ id: Int64, model: PhoneModel, chargingOnly: Bool) throws {
+        guard let vault, modelStatus(model) == "ready",
+              let index = visits.firstIndex(where: { $0.id == id && $0.endedAt != nil && $0.upgrade == nil }),
+              !visits[index].segments.isEmpty, visits[index].segments.allSatisfy({ $0.status == "done" }),
+              model.upgrades(visits[index].transcriptModel) else { throw VisitFailure.invalid }
+        var visit = visits[index]
+        visit.upgrade = TranscriptUpgrade(model: model, chargingOnly: chargingOnly)
+        try vault.save(visit)
+        visits[index] = visit
+        scheduleUpgrades()
+        kick()
+    }
+
+    private func editUpgrade(_ id: Int64, retry: Bool) throws {
+        guard let vault, let index = visits.firstIndex(where: { $0.id == id && $0.upgrade != nil }) else { return }
+        var visit = visits[index]
+        if retry { visit.upgrade?.failed = false } else { visit.upgrade = nil }
+        try vault.save(visit)
+        visits[index] = visit
+        scheduleUpgrades()
+        kick()
+    }
+
+    private func scheduleUpgrades(retry: Bool = false) {
+        guard vault != nil || retry else { return }
+        if !upgradesPaused && (retry || visits.contains(where: { $0.upgrade?.failed == false })) {
+            let request = BGProcessingTaskRequest(identifier: PhoneApp.upgradeTask)
+            request.requiresExternalPower = true
+            try? BGTaskScheduler.shared.submit(request)
+        } else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: PhoneApp.upgradeTask)
+        }
+    }
+
+    fileprivate func runBackgroundUpgrade(_ task: BGProcessingTask) {
+        do { try loadLibrary() }
+        catch {
+            scheduleUpgrades(retry: true)
+            task.setTaskCompleted(success: false)
+            return
+        }
+        backgroundUpgrade = task
+        task.expirationHandler = { [weak self] in
+            DispatchQueue.main.async { self?.endBackgroundUpgrade(success: false) }
+        }
+        scheduleUpgrades()
+        kick()
+    }
+
+    private func endBackgroundUpgrade(success: Bool) {
+        guard let task = backgroundUpgrade else { return }
+        backgroundUpgrade = nil
+        task.setTaskCompleted(success: success)
+    }
 
     private func kick() {
-        guard !processing, let vault, FileManager.default.fileExists(atPath: vault.model.path),
-              let visit = visits.first(where: { $0.segments.contains(where: { $0.status == "queued" }) }),
-              let clip = visit.segments.first(where: { $0.status == "queued" }) else { return }
+        guard !processing, let vault else { return }
+        if backgroundUpgrade == nil && modelStatus(.tiny) == "ready",
+           let visit = visits.first(where: { $0.segments.contains(where: { $0.status == "queued" }) }),
+           let clip = visit.segments.first(where: { $0.status == "queued" }) {
+            transcribe(clip, visit: visit, vault: vault, upgrade: nil)
+        } else if !upgradesPaused && (state == "idle" || state == "paused") &&
+                  (allowed || backgroundUpgrade != nil && onPower),
+                  let visit = visits.first(where: {
+                      guard let job = $0.upgrade else { return false }
+                      return !job.failed && (!job.chargingOnly || onPower) && modelStatus(job.model) == "ready"
+                  }), let upgrade = visit.upgrade, visit.segments.indices.contains(upgrade.text.count) {
+            transcribe(visit.segments[upgrade.text.count], visit: visit, vault: vault, upgrade: upgrade)
+        } else {
+            endBackgroundUpgrade(success: true)
+        }
+    }
+
+    private func transcribe(_ clip: PhoneSegment, visit: PhoneVisit, vault: VisitVault, upgrade: TranscriptUpgrade?) {
         processing = true
-        processingClip = clip.id
+        processingClip = upgrade == nil ? clip.id : nil
+        upgradeRunning = upgrade?.id
+        let path = vault.model(upgrade?.model ?? .tiny)
         worker.async { [self] in
+            let began = ContinuousClock.now
             var text: String?
             if let opus = try? vault.audio(clip, visit: visit) {
-                if speechModel == nil { speechModel = vault.model.path.withCString { tuldmi_speech_open($0) } }
+                if loadedModel != path {
+                    if let speechModel { tuldmi_speech_close(speechModel) }
+                    speechModel = nil
+                    loadedModel = nil
+                }
+                if speechModel == nil {
+                    speechModel = path.path.withCString { tuldmi_speech_open($0) }
+                    if speechModel != nil { loadedModel = path }
+                }
                 if let speechModel {
                     let output = NativeOutput()
                     if opus.withUnsafeBytes({ bytes in
                         tuldmi_speech_transcribe(speechModel, bytes.bindMemory(to: UInt8.self).baseAddress,
                                                  bytes.count, output.context, NativeOutput.writeText)
-                    }) { text = output.text }
+                    }) { text = output.text.trimmingCharacters(in: .whitespacesAndNewlines) }
                 }
             }
             let result = text
-            DispatchQueue.main.async { self.complete(visitId: visit.id, clipId: clip.id, text: result) }
+            let took = began.duration(to: .now).components
+            let ms = took.seconds * 1_000 + took.attoseconds / 1_000_000_000_000_000
+            DispatchQueue.main.async {
+                if let upgrade {
+                    self.completeUpgrade(visit.id, jobId: upgrade.id, clip: clip, text: result, ms: ms)
+                } else {
+                    self.complete(visitId: visit.id, clipId: clip.id, text: result)
+                }
+            }
         }
+    }
+
+    private func completeUpgrade(_ id: Int64, jobId: UUID, clip: PhoneSegment, text: String?, ms: Int64) {
+        processing = false
+        upgradeRunning = nil
+        if let vault, let index = visits.firstIndex(where: { $0.id == id && $0.upgrade?.id == jobId }),
+           var job = visits[index].upgrade {
+            var visit = visits[index]
+            if let text {
+                job.text.append(text)
+                job.processedMs += clip.durationMs
+                job.wallMs += max(1, ms)
+            } else {
+                job.failed = true
+            }
+            if job.text.count == visit.segments.count {
+                for index in visit.segments.indices { visit.segments[index].text = job.text[index] }
+                visit.transcriptModel = job.model
+                visit.upgrade = nil
+            } else {
+                visit.upgrade = job
+            }
+            do { try vault.save(visit); visits[index] = visit }
+            catch {
+                visits[index].upgrade?.failed = true
+                errorMessage = "Couldn’t save the upgrade. Check storage and retry."
+            }
+        }
+        if !visits.contains(where: { $0.upgrade?.failed == false }) { scheduleUpgrades() }
+        kick()
+        publish()
     }
 
     private func complete(visitId: Int64, clipId: Int64, text: String?) {
@@ -638,11 +856,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         publish()
     }
 
-    private func download() {
-        guard let vault, !downloading,
-              let url = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin")
+    private func download(_ model: PhoneModel) {
+        guard let vault, downloading == nil, modelStatus(model) == "missing",
+              let url = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + model.file)
         else { return }
-        downloading = true
+        let destination = vault.model(model)
+        downloading = model
         let session = URLSession(configuration: .ephemeral)
         session.downloadTask(with: url) { [weak self] file, response, _ in
             defer { session.finishTasksAndInvalidate() }
@@ -652,23 +871,22 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                     let input = try FileHandle(forReadingFrom: file)
                     defer { try? input.close() }
                     var hash = SHA256()
-                    var bytes = 0
+                    var bytes: Int64 = 0
                     while let chunk = try input.read(upToCount: 65_536), !chunk.isEmpty {
-                        bytes += chunk.count
-                        guard bytes <= 77_704_715 else { throw VisitFailure.invalid }
+                        bytes += Int64(chunk.count)
+                        guard bytes <= model.bytes else { throw VisitFailure.invalid }
                         hash.update(data: chunk)
                     }
                     let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
-                    guard bytes == 77_704_715,
-                          digest == "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+                    guard bytes == model.bytes, digest == model.sha256
                     else { throw VisitFailure.invalid }
-                    try FileManager.default.moveItem(at: file, to: vault.model)
+                    try FileManager.default.moveItem(at: file, to: destination)
                     installed = true
                 } catch {}
             }
             let result = installed
             DispatchQueue.main.async {
-                self?.downloading = false
+                self?.downloading = nil
                 self?.lastMessage = result ? nil : "Couldn’t install the verified model. Check storage and try again."
                 self?.kick()
                 self?.publish()

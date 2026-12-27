@@ -47,6 +47,26 @@ class VisitCommandsTest {
         }
     }
 
+    @Test fun automaticResumeRequiresASystemInterruptionAndCurrentConsent() {
+        val state = VisitCommands()
+        state.start()
+        state.recording()
+        state.interrupted(autoResumeEligible = true)
+        assertFalse(state.resumeIfReady(enabled = true, microphoneReady = false))
+        assertTrue(state.resumeIfReady(enabled = true, microphoneReady = true))
+        assertEquals("starting", state.state)
+        assertFalse(state.resumeIfReady(enabled = true, microphoneReady = true))
+        state.recording()
+        state.interrupted(autoResumeEligible = true)
+        state.disableAutomaticResume()
+        assertFalse(state.resumeIfReady(enabled = true, microphoneReady = true))
+        state.resume()
+        state.stop()
+        state.recover()
+        assertEquals("paused", state.state)
+        assertFalse(state.resumeIfReady(enabled = true, microphoneReady = true))
+    }
+
     @Test(expected = IllegalStateException::class)
     fun rejectsOverlappingVisits() {
         val state = VisitCommands()

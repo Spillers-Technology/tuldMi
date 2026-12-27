@@ -33,7 +33,10 @@ final class SpeechCapture {
         let input = microphone.outputFormat(forBus: 0)
         guard input.sampleRate > 0, input.channelCount > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: input, to: output) else { throw VisitFailure.unavailable }
+              let converter = AVAudioConverter(from: input, to: output) else {
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            throw VisitFailure.unavailable
+        }
         microphone.installTap(onBus: 0, bufferSize: 2048, format: input) { [weak self] buffer, _ in
             self?.convert(buffer, converter: converter, output: output)
         }

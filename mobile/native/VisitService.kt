@@ -100,14 +100,15 @@ class VisitService : Service() {
             "pause" -> commands.pause()
             START -> if (!running) {
                 try {
-                    visit = 0L
+                    visit = session.recovered?.first ?: 0L
+                    start = session.recovered?.second ?: 0L
                     lastHeartbeat = 0L
                     startForeground(NOTIFICATION, notification())
                     running = true
                     thread(name = "visit-record") { capture() }
                 } catch (_: Exception) {
                     running = false
-                    session.finish("Recording could not start. Check microphone and notification permissions.")
+                    session.serviceStartFailed()
                     stopSelf()
                 }
             }
@@ -126,15 +127,23 @@ class VisitService : Service() {
     }
 
     private class InterruptedVisit(val reason: String) : Exception()
+    private class MicrophoneUnavailable(val autoResumeEligible: Boolean) : Exception()
+
+    private val audioManager by lazy { checkNotNull(getSystemService(AudioManager::class.java)) }
+
+    private fun microphoneInUse(): Boolean = audioManager.isMicrophoneMute || when (audioManager.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE -> true
+        else -> false
+    }
 
     private fun checkInput(recorder: AudioRecord? = null) {
         if (!allowed(this)) throw InterruptedVisit("Microphone or recording notifications disabled.")
         if (noBackupFilesDir.usableSpace < STORAGE_RESERVE) {
             throw InterruptedVisit("Low storage. Free space before starting another visit.")
         }
-        if (recorder != null && (recorder.activeRecordingConfiguration?.isClientSilenced == true ||
-                checkNotNull(getSystemService(AudioManager::class.java)).isMicrophoneMute)) {
-            throw InterruptedVisit("Microphone muted or in use by another app.")
+        val unavailable = microphoneInUse()
+        if (unavailable || recorder?.activeRecordingConfiguration?.isClientSilenced == true) {
+            throw MicrophoneUnavailable(unavailable)
         }
     }
 
@@ -157,7 +166,6 @@ class VisitService : Service() {
     private fun capture() {
         var failure: String? = null
         try {
-            checkInput()
             // Initialize encrypted storage before acquiring the microphone.
             session.store
             while (!commands.stopRequested) {
@@ -165,12 +173,21 @@ class VisitService : Service() {
                     commands.paused()
                     notifyState()
                     while (commands.pauseRequested && !commands.stopRequested) {
-                        heartbeat(null)
+                        if (commands.resumeIfReady(session.autoResume, !microphoneInUse() && allowed(this))) {
+                            session.resumedFromInterruption()
+                            break
+                        }
                         SystemClock.sleep(100)
                     }
                     if (!commands.stopRequested) notifyState()
                 } else {
-                    recordUntilPause()
+                    try {
+                        recordUntilPause()
+                    } catch (e: MicrophoneUnavailable) {
+                        if (visit == 0L) throw InterruptedVisit("The microphone is unavailable. Try starting again.")
+                        session.store.update(visit, start + session.elapsed)
+                        session.interruption("The microphone is unavailable. This visit is paused.", e.autoResumeEligible)
+                    }
                 }
             }
         } catch (e: InterruptedVisit) {
@@ -182,7 +199,7 @@ class VisitService : Service() {
             if (destroyed) failure = "Recording interrupted by the system."
             if (visit != 0L) {
                 try {
-                    session.store.update(visit, start + session.elapsed, end = true, interrupted = failure != null)
+                    session.store.update(visit, start + session.elapsed, end = !destroyed, interrupted = failure != null)
                 } catch (_: Exception) {
                     failure = "Could not finalize visit. Check storage and reopen the app."
                 }
@@ -191,7 +208,7 @@ class VisitService : Service() {
                 running = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                session.finish(failure)
+                if (destroyed) session.serviceInterrupted() else session.finish(failure)
             }
         }
     }
@@ -212,9 +229,13 @@ class VisitService : Service() {
             val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, 16_000, channel, encoding,
                 maxOf(min * 2, 128_000))
             try {
-                check(recorder.state == AudioRecord.STATE_INITIALIZED)
-                recorder.startRecording()
-                check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) throw MicrophoneUnavailable(microphoneInUse())
+                try {
+                    recorder.startRecording()
+                } catch (_: IllegalStateException) {
+                    throw MicrophoneUnavailable(microphoneInUse())
+                }
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw MicrophoneUnavailable(microphoneInUse())
                 val base = session.elapsed
                 if (visit == 0L) {
                     start = System.currentTimeMillis()
@@ -225,11 +246,8 @@ class VisitService : Service() {
                     read(recorder, base)
                 } finally {
                     // Close the mic before draining the final speech window.
-                    try {
-                        recorder.stop()
-                    } finally {
-                        persist(base, shortArrayOf(), true)
-                    }
+                    runCatching { recorder.stop() }
+                    persist(base, shortArrayOf(), true)
                 }
             } finally {
                 recorder.release()
@@ -246,9 +264,7 @@ class VisitService : Service() {
         while (!commands.stopRequested && !commands.pauseRequested) {
             val count = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_NON_BLOCKING)
             val now = SystemClock.elapsedRealtime()
-            if (count < 0 || now - last > 3_000) {
-                throw InterruptedVisit("Audio input stalled. Check the microphone and start a new visit.")
-            }
+            if (count < 0 || now - last > 3_000) throw MicrophoneUnavailable(microphoneInUse())
             if (count == 0) {
                 SystemClock.sleep(10)
                 continue

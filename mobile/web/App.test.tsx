@@ -89,6 +89,16 @@ it("shows recording, paused and stopping only when confirmed by the service", ()
   expect(screen.queryByText("New visit")).toBeNull();
 });
 
+it("defaults to automatic recovery and lets the user start in manual mode", () => {
+  render(<App />);
+  click("New visit");
+  const optOut = screen.getByRole<HTMLInputElement>("checkbox", { name: /Resume automatically/ });
+  expect(optOut.checked).toBe(true);
+  fireEvent.click(optOut);
+  click("Confirm and start");
+  expect(action).toHaveBeenLastCalledWith("startManual", "");
+});
+
 it("searches locally, keeps the whole visit in scope for copy and clears on hide", () => {
   render(<App />);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "PHRASE" } });
@@ -168,4 +178,30 @@ it("acknowledges a covered screen only after removing the transcript", () => {
   window.TuldMi!.snapshot = () => JSON.stringify({ locked: true, message: null });
   refresh();
   expect(ready).toHaveBeenCalledOnce();
+});
+
+it("queues the whole visit on power and keeps its existing transcript available", () => {
+  data.upgradeModels = { small: "missing", large: "ready" };
+  data.upgrades = { paused: false, charging: false, jobs: [] };
+  render(<App />);
+  fireEvent.click(screen.getByText("Synthetic beginning"));
+  click("Upgrade whole visit");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "large" } });
+  click("Queue upgrade");
+  expect(action).toHaveBeenLastCalledWith("chargeLarge", "12");
+  data.upgrades.jobs = [{ visitId: 12, model: "large", chargingOnly: true, total: 2, done: 0, etaMs: null, state: "waiting" }];
+  refresh();
+  expect(screen.getByText(/Waiting for power/)).toBeTruthy();
+  expect(screen.getByText("Second phrase")).toBeTruthy();
+  data.upgrades.charging = true;
+  Object.assign(data.upgrades.jobs[0], { done: 1, etaMs: 75_000, state: "working" });
+  refresh();
+  expect(screen.getByText(/About 2 min left/)).toBeTruthy();
+  click("Pause upgrades");
+  expect(action).toHaveBeenLastCalledWith("pauseUpgrades", "");
+  data.upgrades.paused = true;
+  refresh();
+  expect(screen.getByText(/Pausing after this clip/)).toBeTruthy();
+  click("Resume upgrades");
+  expect(action).toHaveBeenLastCalledWith("playUpgrades", "");
 });
