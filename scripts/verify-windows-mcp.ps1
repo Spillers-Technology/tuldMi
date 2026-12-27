@@ -14,6 +14,30 @@ if ($env:TULDMI_SIGN_CI -eq '1' -or (Test-Path -LiteralPath $library) -or (Get-P
     throw 'MCP installation tests require a fresh, unprivileged Windows test account.'
 }
 
+# Process.MainWindowHandle can be cached. Check visible windows owned by the
+# process directly, including pop-ups, while the real desktop stays running.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class McpTestWindows {
+    private delegate bool Visitor(IntPtr window, IntPtr arg);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr arg);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+
+    public static bool Visible(int processId) {
+        bool visible = false;
+        if (!EnumWindows((window, arg) => {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner == processId && IsWindowVisible(window)) visible = true;
+            return true;
+        }, IntPtr.Zero)) throw new InvalidOperationException("Could not enumerate windows");
+        return visible;
+    }
+}
+'@
+
 function Get-MicrophoneUse {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\' + $Executable.Replace('\', '#')
     if (Test-Path -LiteralPath $key) {
@@ -55,7 +79,7 @@ function Test-ConnectionOverPipes {
         $result = Read-Reply $child 3
         if ($result.isError -ne $true) { throw 'Unconsented search succeeded' }
         $child.Refresh()
-        if ($child.HasExited -or $child.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Unexpected GUI or early exit in MCP mode' }
+        if ($child.HasExited -or [McpTestWindows]::Visible($child.Id)) { throw 'Unexpected GUI or early exit in MCP mode' }
         $writer.Close()
         if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0) { throw 'MCP did not exit cleanly at EOF' }
         if ($child.StandardOutput.ReadToEnd().Length -ne 0) { throw 'Non-protocol stdout from MCP' }
@@ -87,16 +111,22 @@ try {
                 Select-String -SimpleMatch 'tuldMi ready' -Quiet
         }
     } until (($ready -and $desktop.MainWindowHandle -ne [IntPtr]::Zero) -or [DateTime]::UtcNow -gt $deadline)
-    if (-not $ready -or -not $desktop.CloseMainWindow()) { throw 'Desktop did not initialize a window' }
-    # Closing the window hides it in the tray. A second desktop launch would reopen it.
-    Start-Sleep -Seconds 1
-    $desktop.Refresh()
-    if ($desktop.HasExited -or $desktop.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Desktop did not hide' }
+    if (-not $ready -or -not [McpTestWindows]::Visible($desktop.Id)) { throw 'Desktop did not initialize a window' }
+    # Hide the window without closing the desktop. An accidental single-instance
+    # handoff would make that window visible again.
+    [void][McpTestWindows]::ShowWindowAsync($desktop.MainWindowHandle, 0)
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        Start-Sleep -Milliseconds 250
+        if ($desktop.HasExited) { throw 'Desktop exited while hiding' }
+        $visible = [McpTestWindows]::Visible($desktop.Id)
+    } until (-not $visible -or [DateTime]::UtcNow -gt $deadline)
+    if ($visible) { throw 'Desktop did not hide' }
     $before = Get-MicrophoneUse
     Test-ConnectionOverPipes
     Start-Sleep -Milliseconds 500
     $desktop.Refresh()
-    if ($desktop.HasExited -or $desktop.MainWindowHandle -ne [IntPtr]::Zero) { throw 'MCP interrupted the running desktop' }
+    if ($desktop.HasExited -or [McpTestWindows]::Visible($desktop.Id)) { throw 'MCP interrupted the running desktop' }
     if ((Get-MicrophoneUse) -ne $before) { throw 'Microphone use during concurrent MCP' }
     Write-Host 'Installed MCP passed with the same desktop process hidden. No new microphone usage recorded by Windows.'
 } finally {
