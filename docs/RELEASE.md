@@ -134,14 +134,24 @@ Dispatch the [Windows workflow](../.github/workflows/windows-library-preview.yml
 with `sign` enabled on `main`, a `v*` tag, or a candidate branch under `release/`
 added by exact name to the environment for pre-tag acceptance. Review the commit
 SHA before approving the `release` deployment. Remove the candidate branch from
-the environment when its signing attempt is complete. The build runner compiles
+the environment when its signing attempt is complete. Run the workflow twice at the
+same reviewed commit, once with the default Vulkan settings and once with
+`cpu_only=true`. The CPU executable must start without a Vulkan loader. The build runner compiles
 and stages unsigned x64 executables. An unprivileged runner rehearses packaging
 and installation before the protected job starts.
 The protected runner uses OIDC to sign them and package the NSIS installer. A fresh
 runner verifies and silently installs the package without Azure access. Use the
-`tuldMi-Windows-x64-Vulkan-signed` artifact from the successful verification job
-for release acceptance. Dispatch with signing disabled on an RC branch to rehearse
+`tuldMi-Windows-x64-Vulkan-signed` and `tuldMi-Windows-x64-CPU-signed` artifacts
+from successful verification jobs for release acceptance. Each contains an installer
+and its SHA-256 file. Dispatch with signing disabled on an RC branch to rehearse
 bundling and installation with the unsigned preview artifact.
+
+The [signing rehearsal](https://github.com/Spillers-Technology/tuldMi/actions/runs/52142117804)
+verified the original Windows helper with both the Flyw8t signing action and Tauri's
+callback. Keep the callback for files generated inside NSIS packaging. Its metadata
+excludes credentials other than the Azure CLI session established by OIDC.
+The clients tested reject `AZURE_TOKEN_CREDENTIALS=AzureCliCredential` before
+contacting Azure. Keep the variable unset during CI signing.
 
 ## Publish
 
