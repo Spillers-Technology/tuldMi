@@ -70,6 +70,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var loadTimeout: DispatchWorkItem?
     private var unlocked = false
     private var auth: LAContext?
+    private var pendingUnlock = false
     private var lastMessage: String?
     private var errorMessage: String?
     private var vault: VisitVault?
@@ -249,6 +250,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     }
 
     @objc private func foreground() {
+        finishUnlockIfActive()
         if pendingStart && allowed {
             pendingStart = false
             start()
@@ -277,6 +279,10 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private func lock() {
         cover.isHidden = false
         unlocked = false
+        pendingUnlock = false
+        let cancelledAuth = auth
+        auth = nil
+        cancelledAuth?.invalidate()
         lockedScreenReady = false
         pendingScan = nil
         lastMessage = nil
@@ -285,42 +291,64 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     }
 
     private func unlock() {
-        guard UIApplication.shared.applicationState == .active, auth == nil else { return }
+        guard UIApplication.shared.applicationState == .active,
+              !unlocked, auth == nil, !pendingUnlock else { return }
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            lastMessage = "Set a passcode in Settings to unlock visits."
+            lastMessage = (error as? LAError)?.code == .passcodeNotSet
+                ? "Set a passcode in Settings to unlock visits."
+                : "iPhone authentication is unavailable. Try unlocking again."
+            diagnosePage("authentication unavailable (\(error?.code ?? 0))")
             publish()
             return
         }
         auth = context
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock tuldMi visits") { [weak self] success, _ in
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock saved visits") { [weak self] success, error in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.auth === context else { return }
                 self.auth = nil
-                guard success, UIApplication.shared.applicationState == .active else {
-                    self.lastMessage = "Visits are still locked."
-                    self.publish()
-                    return
-                }
-                do {
-                    if self.vault == nil {
-                        let vault = try VisitVault()
-                        self.visits = try vault.load()
-                        self.vault = vault
-                        self.nextId = self.visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
+                if success {
+                    self.pendingUnlock = true
+                    self.diagnosePage("authentication succeeded")
+                    self.finishUnlockIfActive()
+                } else {
+                    let code = (error as? LAError)?.code
+                    self.diagnosePage("authentication declined (\(code?.rawValue ?? 0))")
+                    switch code {
+                    case .passcodeNotSet:
+                        self.lastMessage = "Set a passcode in Settings to unlock visits."
+                    case .userCancel, .systemCancel, .appCancel:
+                        self.lastMessage = "Authentication was cancelled. Tap Unlock visits to try again."
+                    default:
+                        self.lastMessage = "iPhone authentication couldn’t finish. Try Face ID or your passcode again."
                     }
-                    self.unlocked = true
-                    self.cover.isHidden = true
-                    self.lastMessage = nil
-                    self.expire()
-                    self.kick()
-                } catch {
-                    self.lastMessage = "Can’t open encrypted visits. Check storage and try unlocking again."
+                    self.publish()
                 }
-                self.publish()
             }
         }
+    }
+
+    private func finishUnlockIfActive() {
+        guard pendingUnlock, UIApplication.shared.applicationState == .active else { return }
+        pendingUnlock = false
+        do {
+            if vault == nil {
+                let vault = try VisitVault()
+                visits = try vault.load()
+                self.vault = vault
+                nextId = visits.flatMap { [$0.id] + $0.segments.map(\.id) }.max() ?? 0
+            }
+            unlocked = true
+            lastMessage = nil
+            diagnosePage("visit library unlocked")
+            expire()
+            kick()
+        } catch {
+            lastMessage = "Can’t open encrypted visits. Check storage and try unlocking again."
+        }
+        publish()
+        revealPage()
     }
 
     private func publish() {
