@@ -2,10 +2,11 @@ name: Android x86_64 test APKs
 on:
   workflow_dispatch:
   push:
-    branches: ['release/**']
+    branches: ['release/**', 'feat/ios-phone-link']
     paths:
       - '.github/workflows/android-emulator.yml'
       - 'mobile/**'
+      - 'crates/phone-link/**'
 permissions:
   contents: read
 jobs:
@@ -87,7 +88,37 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  phone-link-receiver:
+    if: github.ref == 'refs/heads/feat/ios-phone-link'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build isolated receiver test for the lab
+        run: |
+          set -euo pipefail
+          executable=$(cargo test --locked -p tuldmi-phone-link --no-run --message-format json |
+            jq -r 'select(.profile.test and .target.name == "tuldmi_phone_link" and .executable != null) | .executable')
+          test -x "$executable"
+          mkdir -p phone-link-lab
+          install -m 755 "$executable" phone-link-lab/android-phone-link-host
+          cd phone-link-lab
+          printf '%s\n' "$GITHUB_SHA" > revision.txt
+          sha256sum android-phone-link-host revision.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-android-phone-link-lab
+          path: phone-link-lab/
+          if-no-files-found: error
+          retention-days: 5
+
   instrumentation:
+    if: github.ref != 'refs/heads/feat/ios-phone-link'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20

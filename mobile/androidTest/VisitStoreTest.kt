@@ -3,10 +3,19 @@ package us.spillerstech.tuldmi
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.util.Base64
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,6 +76,32 @@ class VisitStoreTest {
         val decoded = NativeSpeech.decode(encoded)
         assertEquals(samples.size, decoded.size)
         assertTrue(decoded.any { it.toInt() != 0 })
+    }
+
+    @Test fun sendsAnEncryptedVisitThroughTheDesktopPairingProtocol() {
+        val encoded = InstrumentationRegistry.getArguments().getString("phoneLinkOffer")
+        assumeTrue("Runs only with the private lab receiver", !encoded.isNullOrEmpty())
+        val offer = Base64.decode(checkNotNull(encoded), Base64.NO_WRAP).toString(Charsets.UTF_8)
+        val matrix = QRCodeWriter().encode(offer, BarcodeFormat.QR_CODE, 420, 420)
+        val pixels = IntArray(matrix.width * matrix.height) { index ->
+            if (matrix.get(index % matrix.width, index / matrix.width)) -16777216 else -1
+        }
+        val source = RGBLuminanceSource(matrix.width, matrix.height, pixels)
+        val code = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+
+        System.loadLibrary("tuldmi_android")
+        val start = 1_780_000_000_000L
+        val visit = store.begin(start)
+        val audio = NativeSpeech.encode(ShortArray(16_000) { if (it % 80 < 40) 4_000 else -4_000 })
+        store.append(visit, 420, 1_000, audio)
+        store.update(visit, start + 2_000, end = true)
+        val first = JSONObject(store.transfer(visit))
+        reopen()
+        val packet = store.transfer(visit)
+        assertEquals(first.getString("id"), JSONObject(packet).getString("id"))
+        val receipt = JSONObject(PhoneTransfer.send(code, packet))
+        assertEquals(1, receipt.getInt("clips"))
+        assertFalse(receipt.getBoolean("alreadyReceived"))
     }
 
     @Test fun processLossRecoversQueueAndMarksVisitInterrupted() {

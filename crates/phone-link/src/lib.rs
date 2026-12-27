@@ -313,6 +313,49 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires the guarded Android lab emulator"]
+    async fn accepts_android_lab_visit() {
+        use std::path::PathBuf;
+
+        // Android's emulator routes this private address to the host namespace's loopback.
+        let advertised = Ipv4Addr::new(10, 0, 2, 2);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (acceptor, ca_certificate) = tls(advertised).unwrap();
+        let mut secret = Zeroizing::new([0u8; 32]);
+        SystemRandom::new().fill(&mut *secret).unwrap();
+        let token = general_purpose::URL_SAFE_NO_PAD.encode(secret.as_slice());
+        let inner = Arc::new(Inner {
+            authorization: Zeroizing::new(format!("Bearer {token}").into_bytes()),
+            status: Mutex::new(Status::Waiting),
+            expires: Instant::now() + Duration::from_secs(90),
+            import: Arc::new(|visit| {
+                let [clip] = visit.clips.as_slice() else {
+                    return Err("Unexpected clip count".into());
+                };
+                if visit.started_at_ms != 1_780_000_000_000
+                    || visit.ended_at_ms != 1_780_000_002_000
+                    || clip.offset_ms != 420 || clip.duration_ms != 1_000
+                    || !clip.opus.starts_with(b"OggS")
+                {
+                    return Err("Visit timestamps or Opus payload changed".into());
+                }
+                Ok(Receipt { clips: 1, already_received: false })
+            }),
+        });
+        let (_stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve(listener, acceptor, inner.clone(), stopped));
+        let offer = Offer { version: 1, host: advertised, port, token, ca_certificate };
+        let path = PathBuf::from(std::env::var_os("TULDMI_LAB_OFFER").expect("set lab offer path"));
+        let temporary = path.with_extension("part");
+        std::fs::write(&temporary, serde_json::to_vec(&offer).unwrap()).unwrap();
+        std::fs::rename(temporary, path).unwrap();
+        server.await.unwrap();
+        assert!(matches!(*inner.status.lock().unwrap(), Status::Received { .. }));
+        println!("Android visit reached the desktop receiver with its original timestamps and Opus clip.");
+    }
+
+    #[tokio::test]
     async fn tls_pairing_requires_the_qr_identity_and_token_and_accepts_one_visit() {
         let host = Ipv4Addr::LOCALHOST;
         let listener = TcpListener::bind((host, 0)).await.unwrap();
