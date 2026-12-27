@@ -37,6 +37,7 @@ dependencies {
 }
 android {
     buildTypes.getByName("debug").applicationIdSuffix = ".debug"
+    buildTypes.getByName("release").applicationIdSuffix = ".phonelink"
 }
 GRADLE
 sed -i -E '/^(org.gradle.(workers.max|jvmargs|configuration-cache)|kotlin.compiler.execution.strategy)=/d' "$gen/gradle.properties"

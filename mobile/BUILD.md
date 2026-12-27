@@ -19,7 +19,7 @@ npm run android:test
 npm run android:apk
 ```
 
-The script generates the Android project under `mobile/src-tauri/gen/android`, applies the manifest, Kotlin, model and test sources, and builds the ARM64 release variant. Edit the tracked overlays only. Start from a fresh checkout when upgrading the CLI. This alpha is `0.2.0` with Android `versionCode` 2 (the prior preview was `0.1.0`, code 1); keep the Cargo package version aligned. The preview uses package `us.spillerstech.tuldmi`.
+The script generates the Android project under `mobile/src-tauri/gen/android`, applies the manifest, Kotlin, model and test sources, and builds the ARM64 release variant. Edit the tracked overlays only. Start from a fresh checkout when upgrading the CLI. The Phone Link release is `0.3.0` with Android `versionCode` 3 and package `us.spillerstech.tuldmi.phonelink`. Keep the Cargo package version aligned. Android treats this as a separate app from the earlier preview packages, so each app keeps its own history.
 
 ## Tests
 
@@ -59,12 +59,12 @@ The helper installs the debug app and test APK and runs the same Keystore, datab
 
 ## Signing
 
-Use the project’s dedicated preview certificate. Keep the encrypted PKCS#12 file and its password outside the repository and outside the build environment. In a separate trusted signing environment use Android Build Tools 37.0.0. Supply the password on stdin or through the signing system’s secret file. Keep the same key for updates.
+Use the dedicated Phone Link signing certificate. Keep the encrypted PKCS#12 file and its password outside the repository and outside the build environment. In a separate trusted signing environment use Android Build Tools 37.0.0. Supply the password on stdin or through the signing system’s secret file. Keep the same key for updates.
 
 ```sh
 mobile/check-apk.sh "$UNSIGNED_APK" --unsigned
 "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$PREVIEW_KEYSTORE" \
-  --ks-key-alias tuldmi-preview --ks-pass stdin --out "$SIGNED_APK" "$UNSIGNED_APK"
+  --ks-key-alias tuldmi-phone-link --ks-pass stdin --out "$SIGNED_APK" "$UNSIGNED_APK"
 mobile/check-apk.sh "$SIGNED_APK"
 ```
 

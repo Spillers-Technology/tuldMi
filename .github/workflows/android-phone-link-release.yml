@@ -1,0 +1,60 @@
+name: Android Phone Link ARM64 package
+on:
+  push:
+    branches: [feat/ios-phone-link]
+    paths: ['.github/workflows/android-phone-link-release.yml', 'mobile/**', 'crates/phone-link/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-phone-link-arm64-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TULDMI_ANDROID_TARGET: aarch64
+      RUSTUP_TOOLCHAIN: 1.101.0
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the ARM64 toolchain
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target aarch64-linux-android
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends llvm libclang-dev
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'platforms;android-37.0' 'build-tools;36.0.0' 'build-tools;37.0.0' 'ndk;27.2.12479018'
+          npm ci --no-audit --no-fund
+      - run: npm run android:apk
+      - name: Verify the unsigned release
+        run: |
+          shopt -s nullglob
+          packages=(mobile/src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk)
+          test "${#packages[@]}" = 1
+          mkdir output
+          cp "${packages[0]}" output/tuldMi-Phone-Link-0.3.0-android-arm64-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          if "$tools/apksigner" verify output/*.apk >/dev/null 2>&1; then
+            echo "Expected unsigned APK from the builder." >&2
+            exit 1
+          fi
+          bash mobile/check-apk.sh output/*.apk --unsigned
+          cd output
+          printf '%s\n' "$GITHUB_SHA" > revision.txt
+          sha256sum *.apk revision.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-phone-link-android-arm64-unsigned
+          path: output/
+          if-no-files-found: error
+          retention-days: 5

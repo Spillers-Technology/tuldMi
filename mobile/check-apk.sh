@@ -6,13 +6,13 @@ tools="${ANDROID_HOME:?}/build-tools/37.0.0"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$tools/aapt" dump badging "$apk" >"$tmp/badging"
-grep -F "package: name='us.spillerstech.tuldmi'" "$tmp/badging"
-grep -F "versionCode='2' versionName='0.2.0'" "$tmp/badging"
+grep -F "package: name='us.spillerstech.tuldmi.phonelink'" "$tmp/badging"
+grep -F "versionCode='3' versionName='0.3.0'" "$tmp/badging"
 grep -Fx "sdkVersion:'29'" "$tmp/badging"
 grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$tmp/badging"
 grep -F "launchable-activity: name='us.spillerstech.tuldmi.MainActivity'" "$tmp/badging"
 if grep -q 'application-debuggable' "$tmp/badging"; then exit 1; fi
-for perm in RECORD_AUDIO FOREGROUND_SERVICE_MICROPHONE POST_NOTIFICATIONS; do
+for perm in CAMERA RECORD_AUDIO FOREGROUND_SERVICE_MICROPHONE POST_NOTIFICATIONS; do
     grep -F "'android.permission.$perm'" "$tmp/badging"
 done
 unzip -q "$apk" 'lib/*' 'assets/ggml-silero-v6.2.0.bin' -d "$tmp"
@@ -26,6 +26,7 @@ nm -D "$libs/libtuldmi_android.so" >"$tmp/symbols"
 for method in begin segment encode decode transcribe; do
     grep -F " T Java_us_spillerstech_tuldmi_NativeSpeech_$method" "$tmp/symbols"
 done
+grep -F ' T Java_us_spillerstech_tuldmi_PhoneTransfer_send' "$tmp/symbols"
 "$tools/zipalign" -c -P 16 4 "$apk"
 if [[ ${2:-} != --unsigned ]]; then
     "$tools/apksigner" verify --verbose --print-certs "$apk"
