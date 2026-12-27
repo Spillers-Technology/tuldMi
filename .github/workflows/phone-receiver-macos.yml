@@ -1,0 +1,43 @@
+name: macOS phone receiver
+on:
+  push:
+    branches: [feat/ios-phone-link]
+    paths: ['.github/workflows/phone-receiver-macos.yml', 'crates/phone-link/**', 'crates/engine/**', 'src-tauri/**', 'src/features/settings/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phone-receiver-macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  receiver:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      MACOSX_DEPLOYMENT_TARGET: '15.4'
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: npm ci --no-audit --no-fund
+      - name: Build an isolated desktop receiver
+        run: |
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          npx tauri build --target aarch64-apple-darwin --bundles app --no-default-features \
+            --config '{"identifier":"com.spillerstech.tuldmi.phonelink","productName":"tuldMi Phone Link"}'
+          app="target/aarch64-apple-darwin/release/bundle/macos/tuldMi Phone Link.app"
+          codesign --verify --deep --strict "$app"
+          plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/tuldMi-Phone-Link.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuldMi-macos-phone-receiver
+          path: ${{ runner.temp }}/tuldMi-Phone-Link.zip
+          retention-days: 2
