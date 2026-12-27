@@ -20,32 +20,13 @@ final class PhoneApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-private final class WebFiles: NSObject, WKURLSchemeHandler {
-    static let origin = "tuldmi-app://local"
-    private let types = [
-        "html": "text/html", "js": "text/javascript", "css": "text/css",
-        "woff2": "font/woff2", "woff": "font/woff", "svg": "image/svg+xml",
-    ]
+private enum WebPage {
+    static let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web")
 
-    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, url.scheme == "tuldmi-app", url.host == "local",
-              task.request.httpMethod == "GET", let root = Bundle.main.resourceURL?.appendingPathComponent("Web")
-        else { task.didFailWithError(VisitFailure.invalid); return }
-        let file = root.appendingPathComponent(String(url.path.dropFirst())).standardizedFileURL
-        guard file.path.hasPrefix(root.path + "/"), let type = types[file.pathExtension],
-              let bytes = try? Data(contentsOf: file), let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: nil, headerFields: [
-                    "Content-Type": type,
-                    "Cache-Control": "no-store",
-                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'",
-                ]
-              ) else { task.didFailWithError(VisitFailure.unavailable); return }
-        task.didReceive(response)
-        task.didReceive(bytes)
-        task.didFinish()
+    static func matches(_ candidate: URL?) -> Bool {
+        guard let url, let candidate, candidate.isFileURL else { return false }
+        return candidate.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
     }
-
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
 private final class BridgeHandler: NSObject, WKScriptMessageHandler {
@@ -53,7 +34,7 @@ private final class BridgeHandler: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
-              message.frameInfo.request.url?.absoluteString == WebFiles.origin + "/index.html",
+              WebPage.matches(message.frameInfo.request.url),
               let body = message.body as? [String: String], let action = body["name"]
         else { return }
         controller?.action(action, id: body["arg"].flatMap(Int64.init))
@@ -81,8 +62,12 @@ private final class NativeOutput {
 
 final class VisitController: UIViewController, WKNavigationDelegate, DataScannerViewControllerDelegate {
     private let cover = UIView()
+    private let coverLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
     private var web: WKWebView!
     private var pageLoaded = false
+    private var lockedScreenReady = false
+    private var loadTimeout: DispatchWorkItem?
     private var unlocked = false
     private var auth: LAContext?
     private var lastMessage: String?
@@ -112,7 +97,6 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         view.backgroundColor = .systemBackground
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.setURLSchemeHandler(WebFiles(), forURLScheme: "tuldmi-app")
         let handler = BridgeHandler()
         handler.controller = self
         configuration.userContentController.add(handler, name: "visitAction")
@@ -137,6 +121,16 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         view.addSubview(web)
         cover.backgroundColor = .systemBackground
         cover.translatesAutoresizingMaskIntoConstraints = false
+        coverLabel.font = .preferredFont(forTextStyle: .body)
+        coverLabel.textAlignment = .center
+        coverLabel.numberOfLines = 0
+        retryButton.setTitle("Try again", for: .normal)
+        retryButton.addTarget(self, action: #selector(loadPage), for: .touchUpInside)
+        let status = UIStackView(arrangedSubviews: [coverLabel, retryButton])
+        status.axis = .vertical
+        status.spacing = 12
+        status.translatesAutoresizingMaskIntoConstraints = false
+        cover.addSubview(status)
         view.addSubview(cover)
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -145,8 +139,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             cover.topAnchor.constraint(equalTo: view.topAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             cover.leadingAnchor.constraint(equalTo: view.leadingAnchor), cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            status.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+            status.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+            status.leadingAnchor.constraint(greaterThanOrEqualTo: cover.leadingAnchor, constant: 24),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: cover.trailingAnchor, constant: -24),
         ])
-        if let url = URL(string: WebFiles.origin + "/index.html") { web.load(URLRequest(url: url)) }
+        loadPage()
 
         let notifications = NotificationCenter.default
         notifications.addObserver(self, selector: #selector(mask), name: UIApplication.willResignActiveNotification, object: nil)
@@ -163,27 +161,65 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     deinit {
         timer?.invalidate()
+        loadTimeout?.cancel()
         NotificationCenter.default.removeObserver(self)
         if let speechModel { tuldmi_speech_close(speechModel) }
     }
 
+    @objc private func loadPage() {
+        lock()
+        pageLoaded = false
+        coverLabel.text = "Opening tuldMi…"
+        retryButton.isHidden = true
+        loadTimeout?.cancel()
+        guard let url = WebPage.url else {
+            showPageError()
+            return
+        }
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, !self.lockedScreenReady else { return }
+            self.showPageError()
+        }
+        loadTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+        web.loadFileURL(url, allowingReadAccessTo: url)
+    }
+
+    private func showPageError() {
+        coverLabel.text = "tuldMi couldn’t open the visit screen."
+        retryButton.isHidden = false
+        cover.isHidden = false
+    }
+
+    private func revealPage() {
+        cover.isHidden = pageLoaded && (unlocked || lockedScreenReady)
+            && UIApplication.shared.applicationState == .active
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let okay = navigationAction.request.url?.absoluteString == WebFiles.origin + "/index.html"
-            && navigationAction.targetFrame?.isMainFrame == true
+        let okay = WebPage.matches(navigationAction.request.url) && navigationAction.targetFrame?.isMainFrame == true
         decisionHandler(okay ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
         publish()
-        cover.isHidden = UIApplication.shared.applicationState == .active
+        revealPage()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { showPageError() }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { showPageError() }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         lock()
         pageLoaded = false
-        webView.reload()
+        showPageError()
     }
 
     @objc private func mask() {
@@ -211,7 +247,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.pendingScan = nil
             openScanner(pendingScan)
         }
-        cover.isHidden = allowed
+        revealPage()
         publish()
     }
 
@@ -231,6 +267,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private func lock() {
         cover.isHidden = false
         unlocked = false
+        lockedScreenReady = false
         pendingScan = nil
         lastMessage = nil
         stopPlayback()
@@ -310,7 +347,11 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     func action(_ name: String, id: Int64?) {
         if name == "ready" {
-            if pageLoaded, !unlocked, UIApplication.shared.applicationState == .active { cover.isHidden = true }
+            if !unlocked {
+                lockedScreenReady = true
+                loadTimeout?.cancel()
+                revealPage()
+            }
             return
         }
         if name == "unlock" { unlock(); return }
