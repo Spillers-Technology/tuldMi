@@ -65,6 +65,7 @@ jobs:
           grep -Fx "sdkVersion:'29'" "$RUNNER_TEMP/app.badging"
           grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/app.badging"
           grep -Fx "application-debuggable" "$RUNNER_TEMP/app.badging"
+          grep -Fx "application-label:'tuldMi Phone Test'" "$RUNNER_TEMP/app.badging"
           grep -F "package: name='us.spillerstech.tuldmi.debug.test'" "$RUNNER_TEMP/test.badging"
           "$tools/zipalign" -c -P 16 4 "$app"
           mobile/apk-signer.sh "$app" | tee output/signer.sha256

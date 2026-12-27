@@ -20,6 +20,9 @@ cp native/*.kt "$main/java/$pkg/"
 cp test/*.kt "$app/src/test/java/$pkg/"
 cp androidTest/*.kt "$app/src/androidTest/java/$pkg/"
 cp native/AndroidManifest.xml "$main/"
+if [[ "$TULDMI_ANDROID_TARGET" == aarch64 && "${TULDMI_ANDROID_DEBUG:-0}" == 1 ]]; then
+    sed -i 's|android:label="@string/app_name"|android:label="tuldMi Phone Test"|' "$main/AndroidManifest.xml"
+fi
 cp native/no_transfer.xml "$main/res/xml/"
 cp ../src-tauri/resources/ggml-silero-v6.2.0.bin "$main/assets/"
 cp ../src-tauri/licenses/*.txt ../LICENSE ../THIRD_PARTY_NOTICES.md "$main/assets/licenses/"
