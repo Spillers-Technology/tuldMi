@@ -4,10 +4,14 @@ title: Using tuldMi from an AI assistant (MCP)
 
 # Using tuldMi from an AI assistant (MCP)
 
-`tuldmi mcp` lets an AI assistant search and read what was said: "what did Dana say about the
-deadline on Tuesday's call?", "find where I promised to send the deck", "summarize this morning's
-standup". It speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio: your
-assistant starts it as a program. tuldMi still opens no network port and makes no network request.
+**Use the command shown in Settings for your installed version.** The 0.8.0 downloads
+use the separate `tuldmi-mcp` helper. The single-executable examples below apply to
+newer builds with the built-in `tuldmi mcp` command.
+
+Ask an assistant “What did Dana say about the deadline on Tuesday's call?” or “Where did
+I promise to send the deck?” It can search and read transcripts through the
+[Model Context Protocol](https://modelcontextprotocol.io). The assistant starts tuldMi
+over stdio. tuldMi opens no network port and makes no network request for MCP.
 
 ## Before you turn it on
 
@@ -16,17 +20,20 @@ servers. Turning this on is a way part of your history can leave your computer t
 assistant. It is **off** until you turn it on in tuldMi: **Settings › Privacy & data › AI
 assistants**. A dialog says what will be shared first.
 
-Once on, an assistant can read transcripts from the **last 30 days** of **your own side (Me)**.
-It **cannot**:
+By default, enabling access shares the **last 30 days** of **Me** transcripts. Me includes
+your microphone and single-input Phone Link imports. Both can contain other people's
+voices. Get their agreement before sharing. Mixed phone conversations are excluded
+unless you enable **Include the other side (Remote)**.
 
-- read the other side of your calls (Remote) unless you include it. Remote is other people's
-  words, so only include it if they have agreed;
-- fetch audio unless you share it;
-- resume recording, delete anything, export, or change settings. It can pause recording.
+An assistant cannot do any of the following.
+
+- Read system audio transcripts (Remote) unless you include them.
+- Fetch audio unless you share it.
+- Resume recording, delete anything, export, or change settings. It can pause recording.
 
 Turning access off, or narrowing it, takes effect on the assistant's next request.
 
-These limits govern requests to `tuldmi mcp`. The MCP process opens the encrypted desktop library
+These limits govern requests through MCP. The MCP process opens the encrypted desktop library
 read-only. Run the desktop app first to upgrade an existing library.
 An assistant with permission to run local programs as you may have other ways to access an
 unlocked library or request OS keys. See [local encryption](PRIVACY.md#local-encryption).
@@ -97,9 +104,10 @@ Restart the assistant's connection after changing what is shared, so its list of
 | `pause_recording` | Pause tuldMi now. It can't resume; only you can |
 
 Times can be RFC 3339, `YYYY-MM-DD HH:MM`, `YYYY-MM-DD`, or an age such as `30m`, `2h`, `7d`; local
-times use this computer's time zone. `me` is your microphone; `remote` is everything your computer
-played (the other side of calls), not told apart by speaker. Transcripts are machine-made and can
-contain mistakes.
+times use this computer's time zone. The `me` source includes single-input phone imports.
+The `remote` source is what the computer played. With both sources enabled, omit the
+source filter to include mixed phone conversations labelled `conversation`.
+Transcripts are machine-made and can contain mistakes.
 
 If tuldMi isn't running, `pause_recording` says so; the launched copy exits at once without recording
 or showing anything.
@@ -118,7 +126,7 @@ Events tuldMi judged music have no text and `"music": true` (listed as "(music)"
 
 ## What is logged
 
-`tuldmi mcp` writes one line per call to standard error, which assistants show in their MCP logs:
+The MCP server writes one line per call to standard error, which assistants show in their MCP logs:
 the tool's name, a call number, whether it ran or was refused, the number of results and how long
 it took. Never what was asked, transcript text, audio, or the assistant's request ids.
 

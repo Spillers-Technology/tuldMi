@@ -485,7 +485,7 @@ function AssistantsGroup() {
         >
           <Switch id="mcp-enabled" label="Let AI assistants read your history" checked={mcp.enabled} onCheckedChange={(v) => (v ? setConfirm("enable") : void set({ enabled: false, includeRemote: false, allowAudio: false }))} />
         </Row>
-        <Row label="Include the other side (Remote)" htmlFor="mcp-remote" description="Off: assistants see only what your microphone heard. Remote is other people's words.">
+        <Row label="Include the other side (Remote)" htmlFor="mcp-remote" description="This adds system audio transcripts and mixed phone conversations.">
           <Switch id="mcp-remote" label="Include the other side (Remote)" disabled={!mcp.enabled} checked={mcp.includeRemote} onCheckedChange={(v) => (v ? setConfirm("remote") : void set({ includeRemote: false }))} />
         </Row>
         <Row label="Share audio" htmlFor="mcp-audio" description="Off: transcripts only. On: an assistant can also fetch the recording of an event you kept.">
@@ -539,7 +539,7 @@ function AssistantsGroup() {
           </li>
           <li className="flex gap-2">
             <Check size={14} className="mt-0.5 shrink-0 text-success" aria-hidden />
-            <span>Only your side (Me) and {mcp.maxAgeDays ? `the last ${mcp.maxAgeDays} days` : "all of your history"} until you change that here. Audio stays private unless you share it.</span>
+            <span>You’ll share transcripts labelled Me from {mcp.maxAgeDays ? `the last ${mcp.maxAgeDays} days` : "all of your history"}. This includes your microphone and single-input phone imports. Both can contain other voices. Get permission before sharing. Audio stays private unless you share it.</span>
           </li>
           <li className="flex gap-2">
             <Check size={14} className="mt-0.5 shrink-0 text-success" aria-hidden />
@@ -553,7 +553,7 @@ function AssistantsGroup() {
           <Button
             variant="primary"
             onClick={async () => {
-              // Always start from what the dialog promises: your side only, no audio.
+              // Always start from what the dialog promises: Me only, no audio.
               if (await set({ enabled: true, includeRemote: false, allowAudio: false })) setConfirm(null);
             }}
           >
@@ -566,7 +566,7 @@ function AssistantsGroup() {
         open={confirm === "remote"}
         onOpenChange={(v) => !v && setConfirm(null)}
         title="Share the other side of your calls?"
-        description="Remote is everything your computer played: usually other people talking. Their words would go to your assistant's AI provider too."
+        description="This adds transcripts of what your computer played and mixed phone conversations. Other people’s words would go to your assistant’s AI provider too."
       >
         <p className="mt-3 text-sm text-muted">Only do this if the people you record have agreed to it, the same responsibility as recording them.</p>
         <div className="mt-5 flex justify-end gap-2">

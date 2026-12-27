@@ -41,10 +41,10 @@ words** (Remote). Therefore:
    turn access on. Enabling is a deliberate act in the app (Settings › Privacy & data › AI
    assistants), behind a dialog that says what will leave the computer and where. Turning
    access off also turns Remote and audio off, so re-enabling starts from the dialog's promise.
-2. **Remote is a separate opt-in** (`includeRemote`, default **off**). With it off, the other
-   side of every call does not exist as far as MCP is concerned: search, listings and counts
-   leave it out. Turning it on asks the user to confirm they have the consent of the people
-   recorded, the same responsibility as recording itself.
+2. **Remote is a separate opt-in** (`includeRemote`, default **off**). With it off,
+   search, listings and counts exclude system audio and mixed phone conversations.
+   The Me source covers the microphone and single-input phone imports, either of which
+   can contain other voices. The consent dialogs explain this before sharing.
 3. **Audio is a separate opt-in** (`allowAudio`, default off): text first, sound only if asked.
 4. **A time window** (`maxAgeDays`, default 30; 0 = no limit) caps every result.
 5. The **ceiling** is the stored settings, **re-read on every request**: turning access off in
