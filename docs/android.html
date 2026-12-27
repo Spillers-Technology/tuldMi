@@ -1,9 +1,19 @@
+---
+layout: none
+android_version: "0.4.0"
+android_build: 4
+release_tag: mobile-downloads-20261227
+apk_sha256: 2341cfb5b4ad6fba14076c5fc998ec65ff733b7d1fbb66024fa4df49aff5b7af
+---
+{%- assign repo_url = 'https://github.com/Spillers-Technology/tuldMi' -%}
+{%- assign apk_name = 'tuldMi-' | append: page.android_version | append: '-android-arm64.apk' -%}
+{%- assign apk_url = repo_url | append: '/releases/download/' | append: page.release_tag | append: '/' | append: apk_name -%}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Download tuldMi for Android · 0.4.0</title>
+  <title>Download tuldMi for Android · {{ page.android_version }} (build {{ page.android_build }})</title>
   <meta name="description" content="Get the signed tuldMi APK for Android. Choose a microphone, transcribe visits offline and send saved visits to your Mac.">
   <link rel="canonical" href="https://spillerstech.us/tuldMi/android.html">
   <link rel="icon" href="assets/tuldmi.svg" type="image/svg+xml">
@@ -17,29 +27,28 @@
       <nav aria-label="Main navigation">
         <a class="hide-sm" href="phone-link.html">iPhone and Mac</a>
         <a href="guide.html">Docs</a>
-        <a class="nav-cta" href="https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227">Release notes <span aria-hidden="true">&#8599;</span></a>
+        <a class="nav-cta" href="{{ repo_url }}/releases/tag/{{ page.release_tag }}">Release notes <span aria-hidden="true">&#8599;</span></a>
       </nav>
     </div>
   </header>
   <main id="main" class="hero">
     <div class="wrap hero-head">
-      <p class="eyebrow">Android 0.4.0 &middot; Build 4</p>
       <h1>tuldMi for <em>Android.</em></h1>
     </div>
     <div class="wrap install">
       <section aria-label="Android APK download">
         <p class="lead">Choose your microphone, record a visit and find your words again. After downloading a model, you can transcribe, search and replay visits offline.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/Spillers-Technology/tuldMi/releases/download/mobile-downloads-20261227/tuldMi-0.4.0-android-arm64.apk">Download Android APK <span aria-hidden="true">&darr;</span></a>
-          <a class="button ghost" href="https://github.com/Spillers-Technology/tuldMi/releases/download/mobile-downloads-20261227/tuldMi-0.4.0-android-arm64.apk.sha256">SHA-256 checksum</a>
+          <a class="button primary" href="{{ apk_url }}">Download tuldMi {{ page.android_version }} <span aria-hidden="true">&darr;</span></a>
+          <a class="button ghost" href="{{ apk_url }}.sha256">SHA-256 checksum</a>
         </div>
-        <p class="muted">Android 10 or newer &middot; ARM64 &middot; 28 MB</p>
+        <p class="muted">Build {{ page.android_build }} &middot; Android 10 or newer &middot; ARM64 &middot; 28 MB</p>
         <p>The APK uses the same package and signing key as Phone Link 0.3.0. Open it over that installation without uninstalling first. The earlier Android previews use separate app IDs and keep their own visits.</p>
         <p>Recording while locked, offline search, clipboard contents and reboot persistence passed on an Android 14 VM. Physical phone upgrades and simultaneous microphone support still need hardware verification.</p>
         <details class="fineprint">
           <summary>Verify the APK before installing</summary>
           <p>Compare the file&rsquo;s SHA-256 with the checksum below. If they differ, discard the file.</p>
-          <code>2341cfb5b4ad6fba14076c5fc998ec65ff733b7d1fbb66024fa4df49aff5b7af</code>
+          <code>{{ page.apk_sha256 }}</code>
           <p>Package <code>us.spillerstech.tuldmi.phonelink</code></p>
         </details>
       </section>
@@ -51,7 +60,7 @@
           <li><h3>Choose your microphone</h3><p>Open <em>New visit</em> and allow microphone access and notifications. The picker shows your available inputs. On compatible hardware it also offers <em>Both mics</em> or <em>Both channels</em>.</p></li>
           <li><h3>Find or share a visit</h3><p>After stopping, search the transcript, play the visit or copy it to the system clipboard. To bring it to your Mac, open <em>Send to desktop</em> and scan the QR code from the <a href="phone-link.html">Mac app</a>.</p></li>
         </ol>
-        <p class="fineprint"><a href="https://github.com/Spillers-Technology/tuldMi/blob/mobile-downloads-20261227/mobile/README.md">Full guide and limitations</a> &middot; <a href="https://github.com/Spillers-Technology/tuldMi/releases/tag/android-preview-0.1.0-20261226">Original Android preview</a></p>
+        <p class="fineprint"><a href="{{ repo_url }}/blob/{{ page.release_tag }}/mobile/README.md">Full guide and limitations</a></p>
       </section>
     </div>
   </main>

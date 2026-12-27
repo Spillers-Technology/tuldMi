@@ -4,7 +4,7 @@ title: Install and first run
 
 # Install and first run
 
-For Android, see the [signed APK preview and setup instructions](android.html). Use fictional conversations only. The steps below cover the desktop apps.
+For Android, see the [current signed APK and phone setup instructions](android.html). The steps below cover the desktop apps.
 
 tuldMi runs on **Windows 11 (x64)** and, as a preview, on **macOS 15.4 or later on Apple Silicon and Intel**.
 Windows 10 is unverified: it should work, but it hasn't been tested. Linux is not supported yet.
