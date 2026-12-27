@@ -73,6 +73,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var pendingUnlock = false
     private var lastMessage: String?
     private var errorMessage: String?
+    private var interruptionNotice: String?
+    private var audioSaveTask = UIBackgroundTaskIdentifier.invalid
     private var vault: VisitVault?
     private var visits: [PhoneVisit] = []
     private var capture: SpeechCapture?
@@ -267,12 +269,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
                 == AVAudioSession.InterruptionType.began.rawValue
         else { return }
-        finish(interrupted: true)
+        pause(afterInterruption: true)
     }
 
     @objc private func audioChanged(_ notification: Notification) {
         if let capture, state == "recording", capture.ownsEngine(notification.object) {
-            finish(interrupted: true)
+            pause(afterInterruption: true)
         }
     }
 
@@ -374,7 +376,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 "model": downloading ? "downloading" : model ? "ready" : "missing",
                 "mic": AVAudioApplication.shared.recordPermission == .granted,
                 "notifications": true, "state": state, "elapsedMs": elapsed,
-                "error": errorMessage as Any? ?? NSNull(), "retentionDays": settingsDays,
+                "error": (errorMessage ?? interruptionNotice) as Any? ?? NSNull(), "retentionDays": settingsDays,
                 "playingId": playingId as Any? ?? NSNull(), "visits": rows,
             ]) { _, latest in latest }
         }
@@ -417,7 +419,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             default: break
             }
         } catch {
-            lastMessage = "This action couldn’t finish. Check microphone access and available storage."
+            lastMessage = name == "resume" && interruptionNotice != nil
+                ? "The microphone is still unavailable. Try resuming when the call or other audio session ends."
+                : "This action couldn’t finish. Check microphone access and available storage."
         }
         publish()
     }
@@ -448,6 +452,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard state == "idle", let vault else { return }
         stopPlayback()
         errorMessage = nil
+        interruptionNotice = nil
         let visit = PhoneVisit(
             id: allocateId(), transferId: UUID(), startedAt: Int64(Date.now.timeIntervalSince1970 * 1_000)
         )
@@ -479,6 +484,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         try capture.start()
         self.capture = capture
         state = "recording"
+        interruptionNotice = nil
     }
 
     private func record(_ clips: [(Int64, Int64, Data)], visitId: Int64, base: Int64) {
@@ -495,14 +501,33 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         }
     }
 
-    private func pause() {
+    private func keepAliveForAudioSave() {
+        guard audioSaveTask == .invalid else { return }
+        audioSaveTask = UIApplication.shared.beginBackgroundTask(withName: "Save tuldMi speech") { [weak self] in
+            self?.endAudioSave()
+        }
+    }
+
+    private func endAudioSave() {
+        guard audioSaveTask != .invalid else { return }
+        let task = audioSaveTask
+        audioSaveTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
+    }
+
+    private func pause(afterInterruption: Bool = false) {
         guard state == "recording", let capture else { return }
+        if afterInterruption {
+            interruptionNotice = "The microphone was interrupted. Resume this visit when you’re ready."
+        }
         state = "stopping"
+        keepAliveForAudioSave()
         capture.stop { [weak self] in
             guard let self else { return }
             self.capture = nil
             self.state = "paused"
             self.publish()
+            self.endAudioSave()
         }
     }
 
@@ -522,11 +547,17 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.activeId = nil
             self.origin = nil
             self.state = "idle"
+            self.interruptionNotice = nil
             self.kick()
             self.publish()
+            self.endAudioSave()
         }
-        if let capture { capture.stop(after: complete) }
-        else { complete() }
+        if let capture {
+            keepAliveForAudioSave()
+            capture.stop(after: complete)
+        } else {
+            complete()
+        }
     }
 
     private func expire() {

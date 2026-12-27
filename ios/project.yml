@@ -19,7 +19,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: us.spillerstech.tuldmi
         PRODUCT_NAME: tuldMi
         MARKETING_VERSION: 0.2.0
-        CURRENT_PROJECT_VERSION: 3
+        CURRENT_PROJECT_VERSION: 4
         SWIFT_VERSION: "5.0"
         INFOPLIST_FILE: TuldMi/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: TuldMi/TuldMiNative.h

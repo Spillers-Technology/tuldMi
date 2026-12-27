@@ -2,6 +2,8 @@
 
 The iPhone app and Android app share the visit interface in `mobile/web`, the Rust audio pipeline in `crates/engine`, and the encrypted desktop transfer in `crates/phone-link`. Android uses Kotlin, a microphone foreground service, and its existing encrypted visit database. iOS uses Swift, AVAudioEngine, and a protected visit library with a Keychain-held key.
 
+On iPhone, a call can interrupt the microphone. tuldMi saves completed clips and pauses the visit. After the call, reopen tuldMi and tap **Resume** to continue the same visit.
+
 ## Send a visit to your desktop
 
 1. Connect your phone and desktop to the same Wi-Fi. In tuldMi on the desktop, go to **Settings → Phone transfer** and choose **Create pairing code**.
