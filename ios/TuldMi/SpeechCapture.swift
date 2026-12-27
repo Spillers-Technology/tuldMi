@@ -25,26 +25,44 @@ final class SpeechCapture {
         self.onFailure = onFailure
     }
 
-    func start() throws {
+    @MainActor static func listInputs() throws -> [AVAudioSessionPortDescription] {
         let audio = AVAudioSession.sharedInstance()
-        try audio.setCategory(.record, mode: .measurement)
+        try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth])
         try audio.setActive(true)
-        let microphone = engine.inputNode
-        let input = microphone.outputFormat(forBus: 0)
-        guard input.sampleRate > 0, input.channelCount > 0,
-              let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: input, to: output) else {
-            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
-            throw VisitFailure.unavailable
-        }
-        microphone.installTap(onBus: 0, bufferSize: 2048, format: input) { [weak self] buffer, _ in
-            self?.convert(buffer, converter: converter, output: output)
-        }
+        defer { try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
+        return audio.availableInputs ?? []
+    }
+
+    @MainActor func start(preferredInput: String?) async throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.record, mode: .default, options: .allowBluetooth)
+        try audio.setActive(true)
         do {
-            try engine.start()
+            if let preferredInput {
+                guard let port = audio.availableInputs?.first(where: { $0.uid == preferredInput })
+                else { throw VisitFailure.unavailable }
+                try audio.setPreferredInput(port)
+                let deadline = ContinuousClock.now + .seconds(3)
+                while audio.currentRoute.inputs.first?.uid != preferredInput {
+                    guard ContinuousClock.now < deadline else { throw VisitFailure.unavailable }
+                    try await Task.sleep(for: .milliseconds(75))
+                }
+            } else {
+                try audio.setPreferredInput(nil)
+            }
+            try Task.checkCancellation()
+            let microphone = engine.inputNode
+            let input = microphone.outputFormat(forBus: 0)
+            guard input.sampleRate > 0, input.channelCount > 0,
+                  let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
+                  let converter = AVAudioConverter(from: input, to: output) else { throw VisitFailure.unavailable }
+            microphone.installTap(onBus: 0, bufferSize: 2048, format: input) { [weak self] buffer, _ in
+                self?.convert(buffer, converter: converter, output: output)
+            }
+            do { try engine.start() }
+            catch { microphone.removeTap(onBus: 0); throw error }
             recording = true
         } catch {
-            microphone.removeTap(onBus: 0)
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
             throw error
         }

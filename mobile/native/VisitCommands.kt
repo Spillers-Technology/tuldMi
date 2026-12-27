@@ -39,6 +39,8 @@ internal class VisitCommands {
 
     @Synchronized fun disableAutomaticResume() { awaitingMicrophone = false }
 
+    @Synchronized fun isWaitingToResume() = awaitingMicrophone && state == "paused"
+
     @Synchronized fun recover() {
         stopRequested = false
         interrupted()

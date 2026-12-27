@@ -43,6 +43,10 @@ class VisitSession private constructor(private val context: Context) {
     @Volatile private var upgradeRunning: Long? = null
     private val upgradesPaused get() = preferences.getBoolean("upgradesPaused", false)
     internal val autoResume get() = preferences.getBoolean("autoResumeVisit", true)
+    internal val microphones = VisitMicrophones(context)
+    internal val dualMicProbe = DualMicProbe(context)
+    internal val selectedMic get() = preferences.getString("visitMicrophone", "system") ?: "system"
+    @Volatile internal var activeMicName: String? = null
     @Volatile private var playingId: Long? = null
     private var track: AudioTrack? = null
 
@@ -50,6 +54,8 @@ class VisitSession private constructor(private val context: Context) {
         .put("state", commands.state)
         .put("elapsedMs", elapsed)
         .put("autoResume", autoResume)
+        .put("microphones", microphones.snapshot(selectedMic, activeMicName))
+        .put("micTest", dualMicProbe.snapshot())
         .put("error", recordingError ?: queueError ?: JSONObject.NULL)
         .put("retentionDays", days)
         .put("playingId", playingId ?: JSONObject.NULL)
@@ -76,6 +82,8 @@ class VisitSession private constructor(private val context: Context) {
 
     @Synchronized fun start(autoResume: Boolean) {
         check(commands.state == "idle")
+        check(!dualMicProbe.busy)
+        dualMicProbe.clear()
         setAutoResume(autoResume)
         stopPlayback()
         recordingError = null
@@ -137,6 +145,14 @@ class VisitSession private constructor(private val context: Context) {
     internal fun setAutoResume(enabled: Boolean) {
         check(preferences.edit().putBoolean("autoResumeVisit", enabled).commit())
         if (!enabled) commands.disableAutomaticResume()
+    }
+
+    internal fun selectMic(id: String) {
+        if (commands.state != "idle" && commands.state != "paused") return
+        if (id == "system" || microphones.find(id) != null) {
+            check(preferences.edit().putString("visitMicrophone", id).commit())
+            commands.disableAutomaticResume()
+        }
     }
 
     internal fun resumedFromInterruption() { recordingError = null }
@@ -251,7 +267,7 @@ class VisitSession private constructor(private val context: Context) {
     }
 
     private fun upgradeNext(): Boolean {
-        if (upgradesPaused || commands.state != "idle" && commands.state != "paused") return false
+        if (upgradesPaused || dualMicProbe.busy || commands.state != "idle" && commands.state != "paused") return false
         val clip = store.nextUpgrade(onPower()) ?: return false
         if (!store.beganUpgrade(clip)) return true
         upgradeRunning = clip.job

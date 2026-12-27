@@ -4,6 +4,10 @@ The iPhone app and Android app share the visit interface in `mobile/web`, the Ru
 
 A call can interrupt the microphone. tuldMi saves completed clips and pauses the visit. By default it resumes the same visit when the system signals that the microphone can return. Turn off **Auto-resume after interruptions** to resume by hand. If the OS ends the app process or automatic resume is unavailable, reopen tuldMi and tap **Resume**.
 
+Choose a microphone before starting a visit. To switch inputs within the same visit, pause, choose another microphone, and resume. While recording, tuldMi shows the microphone it is using. If a selected input is unavailable, reconnect it or choose another input.
+
+**Test phone and headset mics** checks for two independent feeds on compatible devices. It requires iOS 26.2 or Android 12 or later. Connect a headset, place the phone away from it, and start the 15-second test with everyone's consent. Speak near each microphone in turn, then overlap briefly. Replay both feeds separately. Closing the test discards its audio. Normal visits record from one input at a time.
+
 Open a finished visit and choose **Upgrade whole visit** to reprocess all its saved speech with Small or Large v3 Turbo. The existing transcript stays available until the replacement is complete. The separate queue saves progress after each clip and estimates remaining processing time after it measures the first clip. Use **Pause upgrades** if you need to stop the queue. Charging-only jobs wait for power, and the phone schedules background processing when resources permit.
 
 ## Send a visit to your desktop

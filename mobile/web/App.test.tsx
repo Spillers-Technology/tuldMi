@@ -205,3 +205,41 @@ it("queues the whole visit on power and keeps its existing transcript available"
   click("Resume upgrades");
   expect(action).toHaveBeenLastCalledWith("playUpgrades", "");
 });
+
+it("shows the actual mic and lets a paused visit choose another input", () => {
+  data.state = "recording";
+  data.microphones = { selected: "phone", active: "Phone microphone", options: [
+    { id: "phone", name: "Phone microphone" }, { id: "headset", name: "Headset microphone" },
+  ] };
+  render(<App />);
+  expect(screen.getByText("Phone microphone")).toBeTruthy();
+  click("Pause");
+  data.state = "paused";
+  data.microphones.active = null;
+  refresh();
+  fireEvent.change(screen.getByRole("combobox", { name: "Microphone" }), { target: { value: "headset" } });
+  expect(action).toHaveBeenLastCalledWith("selectMic", "headset");
+  data.microphones.selected = "headset";
+  refresh();
+  click("Resume");
+  expect(action).toHaveBeenLastCalledWith("resume", "");
+});
+
+it("starts a separate dual mic test explicitly and clears its samples when closed", () => {
+  data.micTest = { state: "idle", message: null, canReplay: false,
+    phone: { name: "Phone microphone", level: 0 }, headset: { name: "Headset microphone", level: 0 } };
+  render(<App />);
+  click("Test phone and headset mics");
+  expect(screen.getByRole("dialog", { name: "Two-microphone test" })).toBeTruthy();
+  expect(action).not.toHaveBeenCalled();
+  click("Start 15-second test");
+  expect(action).toHaveBeenLastCalledWith("startMicTest", "");
+  Object.assign(data.micTest, { state: "complete", canReplay: true });
+  refresh();
+  click("Replay phone mic");
+  expect(action).toHaveBeenLastCalledWith("replayPhoneMic", "");
+  click("Replay headset mic");
+  expect(action).toHaveBeenLastCalledWith("replayHeadsetMic", "");
+  click("Close");
+  expect(action).toHaveBeenLastCalledWith("clearMicTest", "");
+});

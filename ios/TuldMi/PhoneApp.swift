@@ -47,7 +47,7 @@ private final class BridgeHandler: NSObject, WKScriptMessageHandler {
               WebPage.matches(message.frameInfo.request.url),
               let body = message.body as? [String: String], let action = body["name"]
         else { return }
-        controller?.action(action, id: body["arg"].flatMap(Int64.init))
+        controller?.action(action, argument: body["arg"] ?? "")
     }
 }
 
@@ -86,11 +86,18 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var interruptionNotice: String?
     private var awaitingInterruptionEnd = false
     private var resumeRecommended = false
+    private var awaitingInputReturn = false
     private var autoResume: Bool { (UserDefaults.standard.object(forKey: "autoResumeVisit") as? Bool) ?? true }
     private var audioSaveTask = UIBackgroundTaskIdentifier.invalid
     private var vault: VisitVault?
     private var visits: [PhoneVisit] = []
     private var capture: SpeechCapture?
+    private var startingCapture: Task<Void, Never>?
+    private var stopDuringStart: Bool?
+    private var captureOffset: Int64 = 0
+    private let dualMicProbe = DualMicProbe()
+    private var microphoneOptions: [AVAudioSessionPortDescription] = []
+    private var selectedInput: String? { UserDefaults.standard.string(forKey: "visitMicrophone") }
     private var activeId: Int64?
     private var origin: ContinuousClock.Instant?
     private var state = "idle"
@@ -124,11 +131,14 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         let script = """
         (() => {
           let current = '{"locked":true,"message":null}';
+          let micTest = 'null';
           window.TuldMi = {
             snapshot: () => current,
+            micTestSnapshot: () => micTest,
             action: (name, arg) => window.webkit.messageHandlers.visitAction.postMessage({name, arg}),
             lockedScreenReady: () => window.webkit.messageHandlers.visitAction.postMessage({name: 'ready'}),
-            setSnapshot: value => { current = JSON.stringify(value); },
+            setSnapshot: value => { current = JSON.stringify(value); micTest = JSON.stringify(value.micTest ?? null); },
+            setMicTest: value => { micTest = JSON.stringify(value); },
           };
         })();
         """
@@ -175,6 +185,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         notifications.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
         notifications.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         notifications.addObserver(self, selector: #selector(audioChanged(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
+        notifications.addObserver(self, selector: #selector(inputChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             if self.state == "recording" && self.elapsed - self.recoveredMs >= 3_600_000 { self.finish(interrupted: false) }
@@ -292,6 +303,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            if dualMicProbe.busy { dualMicProbe.clear(); publishMicTest() }
             guard state == "recording" || state == "stopping" && interruptionNotice != nil else { return }
             awaitingInterruptionEnd = autoResume
             resumeRecommended = false
@@ -319,6 +331,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         if !enabled {
             awaitingInterruptionEnd = false
             resumeRecommended = false
+            awaitingInputReturn = false
         }
     }
 
@@ -326,9 +339,47 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard let engine = notification.object as? AVAudioEngine else { return }
         DispatchQueue.main.async { [weak self, weak engine] in
             if let self, let engine, self.capture?.ownsEngine(engine) == true {
-                self.pause(afterInterruption: true)
+                self.handleInputChange()
+                if self.state == "recording" { self.pause(afterInterruption: true) }
             }
         }
+    }
+
+    @objc private func inputChanged(_ notification: Notification) {
+        let added = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue
+        DispatchQueue.main.async { [weak self] in self?.handleInputChange(deviceAdded: added) }
+    }
+
+    private func handleInputChange(deviceAdded: Bool = false) {
+        if dualMicProbe.busy { dualMicProbe.routeChanged(); publishMicTest(); return }
+        let audio = AVAudioSession.sharedInstance()
+        if let available = audio.availableInputs { microphoneOptions = available }
+        if let selectedInput, state == "recording", audio.currentRoute.inputs.first?.uid != selectedInput {
+            awaitingInputReturn = autoResume
+            pause(afterInterruption: true)
+            interruptionNotice = "The selected microphone disconnected. Reconnect it or choose another microphone."
+        } else if let selectedInput, deviceAdded, state == "paused", awaitingInputReturn, !awaitingInterruptionEnd,
+                  microphoneOptions.contains(where: { $0.uid == selectedInput }) {
+            awaitingInputReturn = false
+            resumeRecommended = true
+            resumeAutomaticallyIfReady()
+        }
+        publish()
+    }
+
+    private func listMicrophones() {
+        guard !dualMicProbe.busy, state == "idle" || state == "paused" else { return }
+        stopPlayback()
+        do { microphoneOptions = try SpeechCapture.listInputs() }
+        catch { lastMessage = "Microphones are unavailable right now. Try refreshing after the other audio session ends." }
+    }
+
+    private func selectMicrophone(_ id: String) {
+        guard state == "idle" || state == "paused" else { return }
+        if id == "system" { UserDefaults.standard.removeObject(forKey: "visitMicrophone") }
+        else if microphoneOptions.contains(where: { $0.uid == id }) { UserDefaults.standard.set(id, forKey: "visitMicrophone") }
+        awaitingInputReturn = false
     }
 
     @objc private func powerChanged() {
@@ -338,6 +389,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     private func lock() {
         cover.isHidden = false
+        dualMicProbe.clear()
         unlocked = false
         pendingUnlock = false
         let cancelledAuth = auth
@@ -452,6 +504,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
                 }],
                 "mic": AVAudioApplication.shared.recordPermission == .granted,
                 "notifications": true, "state": state, "elapsedMs": elapsed, "autoResume": autoResume,
+                "micTest": dualMicProbe.snapshot(),
+                "microphones": ["selected": selectedInput ?? "system", "options": microphoneOptions.map { ["id": $0.uid, "name": $0.portName] },
+                                "active": (state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil) as Any? ?? NSNull()],
                 "error": (errorMessage ?? interruptionNotice) as Any? ?? NSNull(), "retentionDays": settingsDays,
                 "playingId": playingId as Any? ?? NSNull(), "visits": rows,
             ]) { _, latest in latest }
@@ -461,7 +516,29 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         web.evaluateJavaScript("void window.TuldMi?.setSnapshot(\(json))", completionHandler: nil)
     }
 
-    func action(_ name: String, id: Int64?) {
+    private func publishMicTest() {
+        guard pageLoaded, let bytes = try? JSONSerialization.data(withJSONObject: dualMicProbe.snapshot()),
+              let json = String(data: bytes, encoding: .utf8) else { return }
+        web.evaluateJavaScript("void window.TuldMi?.setMicTest(\(allowed ? json : "null"))", completionHandler: nil)
+    }
+
+    private func startMicTest() {
+        guard state == "idle", !dualMicProbe.busy else { return }
+        guard AVAudioApplication.shared.recordPermission == .granted else {
+            AVAudioApplication.requestRecordPermission { [weak self] granted in
+                DispatchQueue.main.async {
+                    self?.lastMessage = granted ? "Tap Start test again when you’re ready." : "Allow microphone access in Settings."
+                    self?.publish()
+                }
+            }
+            return
+        }
+        stopPlayback()
+        dualMicProbe.start { [weak self] in self?.publishMicTest() }
+    }
+
+    func action(_ name: String, argument: String) {
+        let id = Int64(argument)
         if name == "ready" {
             if !unlocked {
                 lockedScreenReady = true
@@ -479,6 +556,13 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             case "start", "startManual":
                 if state == "idle" { setAutoResume(name == "start"); requestStart() }
             case "enableAutoResume", "disableAutoResume": setAutoResume(name == "enableAutoResume")
+            case "listMics": listMicrophones()
+            case "selectMic": selectMicrophone(argument)
+            case "startMicTest": startMicTest()
+            case "stopMicTest": dualMicProbe.stop()
+            case "clearMicTest": dualMicProbe.clear()
+            case "replayPhoneMic", "replayHeadsetMic":
+                if state == "idle" { dualMicProbe.replay(name == "replayPhoneMic" ? 0 : 1) }
             case "pause": pause()
             case "resume": try resume()
             case "stop": finish(interrupted: false)
@@ -520,7 +604,8 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     }
 
     private func requestStart() {
-        guard state == "idle" else { return }
+        guard state == "idle", !dualMicProbe.busy else { return }
+        dualMicProbe.clear()
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self, self.unlocked else { return }
@@ -561,20 +646,40 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         guard state == "paused", let id = activeId,
               let vad = Bundle.main.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin")
         else { throw VisitFailure.unavailable }
-        let base = elapsed
-        let capture = try SpeechCapture(vad: vad) { [weak self] clips in
+        let candidate = try SpeechCapture(vad: vad) { [weak self] clips in
             DispatchQueue.main.async {
-                self?.record(clips, visitId: id, base: base)
+                guard let self else { return }
+                self.record(clips, visitId: id, base: self.captureOffset)
             }
         } onFailure: { [weak self] in
             DispatchQueue.main.async { self?.finish(interrupted: true) }
         }
-        try capture.start()
-        self.capture = capture
-        state = "recording"
-        interruptionNotice = nil
-        awaitingInterruptionEnd = false
-        resumeRecommended = false
+        let input = selectedInput
+        state = "starting"
+        startingCapture = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await candidate.start(preferredInput: input)
+                self.captureOffset = self.elapsed
+                self.capture = candidate
+                self.state = "recording"
+                self.interruptionNotice = nil
+                self.awaitingInterruptionEnd = false
+                self.resumeRecommended = false
+                self.awaitingInputReturn = false
+            } catch {
+                self.state = "paused"
+                self.interruptionNotice = input == nil
+                    ? "The microphone is unavailable. Tap Resume when you’re ready."
+                    : "The selected microphone is unavailable. Reconnect it or choose another microphone."
+            }
+            self.startingCapture = nil
+            if let stop = self.stopDuringStart {
+                self.stopDuringStart = nil
+                self.finish(interrupted: stop)
+            }
+            self.publish()
+        }
     }
 
     private func record(_ clips: [(Int64, Int64, Data)], visitId: Int64, base: Int64) {
@@ -623,6 +728,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     }
 
     private func finish(interrupted: Bool) {
+        if let startingCapture {
+            stopDuringStart = interrupted
+            state = "stopping"
+            startingCapture.cancel()
+            return
+        }
         guard state == "recording" || state == "paused", let id = activeId else { return }
         let endOffset = elapsed
         state = "stopping"
@@ -642,6 +753,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.interruptionNotice = nil
             self.awaitingInterruptionEnd = false
             self.resumeRecommended = false
+            self.awaitingInputReturn = false
             self.kick()
             self.publish()
             self.endAudioSave()

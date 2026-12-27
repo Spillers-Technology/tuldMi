@@ -28,6 +28,14 @@ export interface UpgradeJob {
   state: "waiting" | "working" | "failed";
 }
 
+export interface MicTest {
+  state: "idle" | "starting" | "recording" | "complete" | "unavailable";
+  message: string | null;
+  canReplay: boolean;
+  phone: { name: string; level: number };
+  headset: { name: string; level: number };
+}
+
 export interface Unlocked {
   locked: false;
   model: "missing" | "downloading" | "ready";
@@ -40,6 +48,8 @@ export interface Unlocked {
   state: "idle" | "starting" | "recording" | "paused" | "stopping";
   elapsedMs: number;
   autoResume?: boolean;
+  microphones?: { selected: string; active: string | null; options: { id: string; name: string }[] };
+  micTest?: MicTest;
   error: string | null;
   retentionDays: number;
   playingId: number | null;
@@ -51,6 +61,8 @@ export interface Unlocked {
 type Snapshot = Unlocked | { locked: true; message: string | null };
 type Action = "unlock" | "lock" | "start" | "startManual" | "pause" | "resume" | "stop" | "download" | "retry"
   | "enableAutoResume" | "disableAutoResume"
+  | "listMics" | "selectMic"
+  | "startMicTest" | "stopMicTest" | "clearMicTest" | "replayPhoneMic" | "replayHeadsetMic";
   | "delete" | "retention" | "replay" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
   | "downloadSmall" | "downloadLarge" | "upgradeSmall" | "upgradeLarge" | "chargeSmall" | "chargeLarge"
   | "pauseUpgrades" | "playUpgrades" | "retryUpgrade" | "cancelUpgrade";
@@ -59,6 +71,7 @@ declare global {
   interface Window {
     TuldMi?: {
       snapshot(): string;
+      micTestSnapshot?(): string;
       action(name: Action, arg: string): void;
       lockedScreenReady?(): void;
     };
@@ -101,7 +114,7 @@ export function useVisits() {
     };
   }, []);
 
-  function send(name: Action, arg?: number) {
+  function send(name: Action, arg?: string | number) {
     if (document.hidden) return;
     try {
       window.TuldMi!.action(name, arg === undefined ? "" : String(arg));

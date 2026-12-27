@@ -7,7 +7,7 @@ import {
 import { Logo } from "../../src/components/shell/Logo";
 import { clockSeconds, dayKey, dayLabel, mediaTime, stamp } from "../../src/lib/time";
 import { useVisits } from "./bridge";
-import type { Segment, Send, Unlocked, UpgradeModel, Visit } from "./bridge";
+import type { MicTest, Segment, Send, Unlocked, UpgradeModel, Visit } from "./bridge";
 
 export function App() {
   const { data, send } = useVisits();
@@ -58,7 +58,12 @@ function Model({ model, send }: { model: Unlocked["model"]; send: Send }) {
 function Recorder({ data, send }: { data: Unlocked; send: Send }) {
   const [autoResume, setAutoResume] = useState(data.autoResume !== false);
   if (data.state === "idle") return (
-    <Dialog.Root onOpenChange={open => { if (open) setAutoResume(data.autoResume !== false); }}>
+    <Dialog.Root onOpenChange={open => {
+      if (open) {
+        setAutoResume(data.autoResume !== false);
+        if (data.microphones) send("listMics");
+      }
+    }}>
       <Dialog.Trigger asChild>
         <button className="primary"><Mic />New visit</button>
       </Dialog.Trigger>
@@ -71,6 +76,7 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
               ? "Open tuldMi to pause or stop."
               : "You can pause or stop from the notification, even while locked."}
           </Dialog.Description>
+          <MicrophonePicker data={data} send={send} />
           <label className="check"><input type="checkbox" checked={autoResume} onChange={event => setAutoResume(event.target.checked)} />Resume automatically when the microphone is available again</label>
           {(!data.mic || !data.notifications) && <p>
             Allow {(!data.mic && !data.notifications) ? "microphone access and notifications" : !data.mic ? "microphone access" : "notifications"} to begin.
@@ -94,6 +100,8 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
         <time>{mediaTime(data.elapsedMs)}</time>
       </div>
       <small>Visit time includes pauses</small>
+      {state === "recording" && data.microphones?.active && <p className="input-in-use"><Mic />{data.microphones.active}</p>}
+      {state === "paused" && <MicrophonePicker data={data} send={send} />}
       {state !== "stopping" && data.autoResume !== undefined &&
         <label className="check"><input type="checkbox" checked={data.autoResume}
           onChange={event => send(event.target.checked ? "enableAutoResume" : "disableAutoResume")} />Auto-resume after interruptions</label>}
@@ -104,6 +112,63 @@ function Recorder({ data, send }: { data: Unlocked; send: Send }) {
       </div>}
     </section>
   );
+}
+
+function MicrophonePicker({ data, send }: { data: Unlocked; send: Send }) {
+  const microphones = data.microphones;
+  if (!microphones) return null;
+  const { selected, options } = microphones;
+  const disconnected = selected !== "system" && !options.some(option => option.id === selected);
+  return <div className="microphone-picker">
+    <label>Microphone<select value={selected} onChange={event => send("selectMic", event.target.value)}>
+      <option value="system">System default</option>
+      {disconnected && <option value={selected} disabled>Selected microphone unavailable</option>}
+      {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+    </select></label>
+    <button className="secondary" onClick={() => send("listMics")}>Refresh microphones</button>
+  </div>;
+}
+
+function DualMicTest({ data, send }: { data: Unlocked; send: Send }) {
+  const [open, setOpen] = useState(false);
+  const [meters, setMeters] = useState<MicTest | null>(null);
+  useEffect(() => {
+    if (!open || !window.TuldMi?.micTestSnapshot) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      try { setMeters(JSON.parse(window.TuldMi?.micTestSnapshot?.() ?? "null")); }
+      catch { setMeters(null); }
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  const test = meters ?? data.micTest;
+  if (!test) return null;
+  const testing = test.state === "starting" || test.state === "recording";
+  return <Dialog.Root open={open} onOpenChange={next => {
+    setOpen(next);
+    if (!next) { setMeters(null); send("clearMicTest"); }
+  }}>
+    <Dialog.Trigger asChild><button className="secondary wide">Test phone and headset mics</button></Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="overlay" />
+      <Dialog.Content className="sheet">
+        <Dialog.Title>Two-microphone test</Dialog.Title>
+        <Dialog.Description>Make sure everyone agrees to this test. Speak near the phone, then near the headset. Try speaking at the same time at the end. The test audio is cleared when you close this panel.</Dialog.Description>
+        <div className="microphone-picker">
+          <label>{test.phone.name}<meter value={test.phone.level} min={0} max={1} aria-label="Phone microphone level" /></label>
+          <label>{test.headset.name}<meter value={test.headset.level} min={0} max={1} aria-label="Headset microphone level" /></label>
+        </div>
+        {test.message && <p role="status">{test.message}</p>}
+        {testing ? <button className="stop wide" onClick={() => send("stopMicTest")}><Square />Stop test</button> :
+          <button className="primary wide" onClick={() => send("startMicTest")}><Mic />Start 15-second test</button>}
+        {test.canReplay && <>
+          <button className="secondary wide" onClick={() => send("replayPhoneMic")}><Play />Replay phone mic</button>
+          <button className="secondary wide" onClick={() => send("replayHeadsetMic")}><Play />Replay headset mic</button>
+        </>}
+        <Dialog.Close asChild><button className="wide">Close</button></Dialog.Close>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 function Retention({ days, send }: { days: number; send: Send }) {
@@ -371,6 +436,7 @@ function Journal({ data, send }: { data: Unlocked; send: Send }) {
             setSelected(id);
             window.scrollTo(0, 0);
           }} />
+          {idle && !search && <DualMicTest data={data} send={send} />}
           <Retention days={data.retentionDays} send={send} />
         </>}
     </>

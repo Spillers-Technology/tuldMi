@@ -76,6 +76,7 @@ class MainActivity : TauriActivity() {
 
     override fun onPause() {
         visible = false
+        session.dualMicProbe.clear()
         scanner?.dismiss()
         scanner = null
         session.stopPlayback()
@@ -91,6 +92,7 @@ class MainActivity : TauriActivity() {
     }
 
     private fun lock() {
+        session.dualMicProbe.clear()
         unlocked = false
         startOnResume = false
         pendingScan = null
@@ -144,6 +146,19 @@ class MainActivity : TauriActivity() {
             if (!unlocked) return@requestPermissions
             if (visible) startIfReady() else startOnResume = true
         }
+    }
+
+    private fun startMicTest() {
+        if (session.commands.state != "idle") return
+        if (!granted(Manifest.permission.RECORD_AUDIO)) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) {
+                message = if (granted(Manifest.permission.RECORD_AUDIO)) "Tap Start test again when you’re ready."
+                    else "Allow microphone access in Settings."
+            }
+            return
+        }
+        session.stopPlayback()
+        session.dualMicProbe.start(session.selectedMic)
     }
 
     private fun startIfReady() {
@@ -238,6 +253,9 @@ class MainActivity : TauriActivity() {
             }
         }
 
+        @JavascriptInterface fun micTestSnapshot(): String =
+            if (allowed()) session.dualMicProbe.snapshot().toString() else "null"
+
         @JavascriptInterface fun action(name: String, arg: String) {
             runOnUiThread {
                 try {
@@ -248,6 +266,12 @@ class MainActivity : TauriActivity() {
                             "lock" -> lock()
                             "start", "startManual" -> requestStart(name == "start")
                             "enableAutoResume", "disableAutoResume" -> session.setAutoResume(name == "enableAutoResume")
+                            "selectMic" -> session.selectMic(arg)
+                            "startMicTest" -> startMicTest()
+                            "stopMicTest" -> session.dualMicProbe.stop()
+                            "clearMicTest" -> session.dualMicProbe.clear()
+                            "replayPhoneMic", "replayHeadsetMic" -> if (session.commands.state == "idle")
+                                session.dualMicProbe.replay(if (name == "replayPhoneMic") 0 else 1)
                             "pause" -> session.pause()
                             "resume" -> session.resume()
                             "stop" -> session.stop()

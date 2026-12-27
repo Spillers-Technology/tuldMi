@@ -1,7 +1,7 @@
 name: iPhone device archive
 on:
   push:
-    branches: [feat/ios-phone-link]
+    branches: [feat/ios-phone-link, feat/mobile-visit-upgrades]
     paths: ['ios/**', 'crates/engine/**', 'crates/phone-link/**', 'mobile/web/**', '.github/workflows/ios-device.yml']
   workflow_dispatch:
 permissions:
