@@ -1,0 +1,240 @@
+name: Windows 0.8.0 verified repackaging
+on:
+  workflow_dispatch:
+    inputs:
+      cpu_only:
+        description: Build the CPU installer for machines without the Vulkan loader
+        type: boolean
+        default: false
+      sign:
+        description: Sign the verified 0.8.0 installers on main
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  WINDOWS_VARIANT: ${{ inputs.cpu_only && 'cpu' || 'vulkan' }}
+jobs:
+  build:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check requested signing ref
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:GITHUB_REF -cnotlike 'refs/tags/v*' -and $env:GITHUB_REF -cnotlike 'refs/heads/release/*') {
+              throw 'Signing requires main, a version tag, or an approved release candidate branch.'
+          }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Recover only the original unsigned binaries for this variant
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Recovery requires main.' }
+          if ($env:WINDOWS_VARIANT -eq 'cpu') {
+            $id = '17991175567'
+            $digest = '24a73f882aadaa843de9ded433ee9de2e74a2c927312b1e69a281496747cca40'
+          } else {
+            $id = '17990950522'
+            $digest = '2746589a0476e98a31edf0c0be92c8d5c1970a3d90e84a134cdabf109bb5ace4'
+          }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id"
+          $metadata = Invoke-RestMethod -Uri $uri -Headers $headers
+          if ($metadata.workflow_run.head_sha -cne '944ed1dd86108eea645b748592cfea8a68689323' -or $metadata.name -cne 'windows-unsigned-executables') { throw 'Unexpected build provenance.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'unsigned.zip'
+          Invoke-WebRequest -Uri "$uri/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $digest) { throw 'Unexpected unsigned archive.' }
+          $stage = Join-Path $env:RUNNER_TEMP 'recovered'
+          Expand-Archive $zip $stage
+          New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
+          foreach ($name in 'tuldmi-mcp','tuldmi-speakers') {
+            Copy-Item -LiteralPath (Join-Path $stage "$name-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
+          }
+      - name: Verify the Windows loader dependency for this variant
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'Missing MSVC dumpbin' }
+          $deps = & $dumpbin /NOLOGO /DEPENDENTS C:/tm-build/release/tuldmi.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read PE imports' }
+          $hasVulkan = [bool]($deps -match '^\s*vulkan-1\.dll\s*$')
+          if ($hasVulkan -ne ($env:WINDOWS_VARIANT -eq 'vulkan')) { throw 'Unexpected Vulkan loader dependency' }
+          Write-Host "Verified $env:WINDOWS_VARIANT executable. Imports Vulkan loader = $hasVulkan"
+      - name: Stage unsigned executables
+        shell: pwsh
+        run: |
+          $stage = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'unsigned-windows')
+          Copy-Item -LiteralPath @(
+              'C:/tm-build/release/tuldmi.exe'
+              'src-tauri/binaries/tuldmi-mcp-x86_64-pc-windows-msvc.exe'
+              'src-tauri/binaries/tuldmi-speakers-x86_64-pc-windows-msvc.exe'
+          ) -Destination $stage.FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows/*.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  preview:
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows
+      - name: Package unsigned preview
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
+          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
+              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
+          }
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/release.ps1 -BundleOnly -CpuOnly:($env:WINDOWS_VARIANT -eq 'cpu') -TargetDir C:/tm-build
+      - name: Verify unsigned x64 preview installation
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = "C:/tm-build/release/bundle/nsis/tuldMi_${version}_x64-${env:WINDOWS_VARIANT}-setup.exe"
+          ./scripts/verify-windows-release.ps1 -Installer $installer -Install -Unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !inputs.sign }}
+        with:
+          name: tuldMi-Windows-x64-${{ inputs.cpu_only && 'CPU' || 'Vulkan' }}-preview
+          path: |
+            C:/tm-build/release/bundle/nsis/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
+            C:/tm-build/release/tuldmi.exe
+          if-no-files-found: error
+
+  sign:
+    # GitHub's release environment admits only main, version tags and any
+    # individually allowlisted candidate branch. Approval is still required.
+    needs: [build, preview]
+    if: inputs.sign
+    runs-on: windows-2022
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      expected-subject: ${{ steps.package.outputs.expected-subject }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-unsigned-executables
+          path: ${{ runner.temp }}/unsigned-windows
+      - name: Stage prebuilt unsigned files and install the locked CLI
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          New-Item -ItemType Directory -Force C:/tm-build/release, src-tauri/binaries | Out-Null
+          Copy-Item -LiteralPath (Join-Path $stage 'tuldmi.exe') -Destination C:/tm-build/release
+          foreach ($helper in 'tuldmi-mcp', 'tuldmi-speakers') {
+              Copy-Item -LiteralPath (Join-Path $stage "$helper-x86_64-pc-windows-msvc.exe") -Destination src-tauri/binaries
+          }
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install pinned Azure Artifact Signing client
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $package = 'microsoft.artifactsigning.client'
+          $version = '1.0.151'
+          $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.$version.nupkg" -OutFile $zip
+          $expected = 'BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ=='
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash
+          if ([Convert]::ToBase64String([Convert]::FromHexString($hash)) -cne $expected) {
+              throw 'Azure signing client package checksum mismatch.'
+          }
+          $client = Join-Path $env:RUNNER_TEMP $package
+          Expand-Archive -LiteralPath $zip -DestinationPath $client
+          $dlib = Get-Item -LiteralPath (Join-Path $client 'bin/x64/Azure.CodeSigning.Dlib.dll')
+          "TULDMI_SIGN_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign and package
+        id: package
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          TULDMI_SIGN_CI: '1'
+          TULDMI_SIGN_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          TULDMI_SIGN_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          TULDMI_SIGN_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          TULDMI_SIGN_EXPECTED_SUBJECT: ${{ vars.SIGNING_EXPECTED_SUBJECT }}
+        run: |
+          $subject = $env:TULDMI_SIGN_EXPECTED_SUBJECT
+          if ([string]::IsNullOrWhiteSpace($subject) -or $subject -match '[\r\n]') {
+              throw 'Configure the expected certificate subject as a single line.'
+          }
+          ./scripts/release.ps1 -BundleOnly -CpuOnly:($env:WINDOWS_VARIANT -eq 'cpu') -Sign -TargetDir C:/tm-build
+          "expected-subject=$subject" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-signed-verification-input
+          path: C:/tm-build/release/bundle/nsis/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-signed:
+    needs: sign
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-signed-verification-input
+          path: ${{ runner.temp }}/signed-windows
+      - name: Verify signed x64 installation
+        shell: pwsh
+        env:
+          TULDMI_SIGN_EXPECTED_SUBJECT: ${{ needs.sign.outputs.expected-subject }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = Join-Path $env:RUNNER_TEMP "signed-windows/tuldMi_${version}_x64-${env:WINDOWS_VARIANT}-setup.exe"
+          ./scripts/verify-windows-release.ps1 -Installer $installer -Install
+          if ($env:WINDOWS_VARIANT -eq 'cpu') {
+            $app = Join-Path $env:LOCALAPPDATA 'tuldMi/tuldmi.exe'
+            $probe = Start-Process -FilePath $app -ArgumentList '--pause' -PassThru
+            if (-not $probe.WaitForExit(30000) -or $probe.ExitCode -ne 3) { throw 'CPU application launch check failed' }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tuldMi-Windows-x64-${{ inputs.cpu_only && 'CPU' || 'Vulkan' }}-signed
+          path: ${{ runner.temp }}/signed-windows/*-${{ env.WINDOWS_VARIANT }}-setup.exe*
+          if-no-files-found: error
