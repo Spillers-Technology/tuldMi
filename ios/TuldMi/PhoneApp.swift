@@ -101,6 +101,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var processing = false
     private var downloading = false
     private var pendingStart = false
+    private var pendingScan: Int64?
     private var scanning: (DataScannerViewController, Int64)?
     private var sending = false
     private var settingsDays: Int { (UserDefaults.standard.object(forKey: "retentionDays") as? Int) ?? 7 }
@@ -192,6 +193,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
 
     @objc private func background() {
         pendingStart = false
+        pendingScan = nil
         if let scanner = scanning?.0 {
             scanner.stopScanning()
             scanner.navigationController?.dismiss(animated: false)
@@ -204,6 +206,10 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         if pendingStart && allowed {
             pendingStart = false
             start()
+        }
+        if let pendingScan, allowed {
+            self.pendingScan = nil
+            openScanner(pendingScan)
         }
         cover.isHidden = allowed
         publish()
@@ -225,6 +231,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private func lock() {
         cover.isHidden = false
         unlocked = false
+        pendingScan = nil
         lastMessage = nil
         stopPlayback()
         publish()
@@ -634,30 +641,42 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         }
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async {
-                guard let self, self.allowed else { return }
-                guard granted, DataScannerViewController.isAvailable else {
+                guard let self, self.unlocked else { return }
+                guard granted else {
                     self.lastMessage = "Allow camera access to scan the desktop’s pairing code."
                     self.publish()
                     return
                 }
-                let camera = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
-                camera.delegate = self
-                camera.modalPresentationStyle = .fullScreen
-                let shell = UINavigationController(rootViewController: camera)
-                shell.modalPresentationStyle = .fullScreen
-                camera.navigationItem.title = "Scan desktop pairing code"
-                camera.navigationItem.leftBarButtonItem = UIBarButtonItem(
-                    barButtonSystemItem: .cancel, target: self, action: #selector(self.cancelScan)
-                )
-                self.scanning = (camera, id)
-                self.present(shell, animated: true) {
-                    do { try camera.startScanning() }
-                    catch {
-                        self.cancelScan()
-                        self.lastMessage = "Couldn’t start the camera."
-                        self.publish()
-                    }
-                }
+                if self.allowed { self.openScanner(id) }
+                else { self.pendingScan = id }
+            }
+        }
+    }
+
+    private func openScanner(_ id: Int64) {
+        guard allowed, state == "idle", !sending, scanning == nil,
+              visits.contains(where: { $0.id == id && $0.endedAt != nil }) else { return }
+        guard DataScannerViewController.isAvailable else {
+            lastMessage = "The camera is unavailable. Check camera access in Settings."
+            publish()
+            return
+        }
+        let camera = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
+        camera.delegate = self
+        camera.modalPresentationStyle = .fullScreen
+        let shell = UINavigationController(rootViewController: camera)
+        shell.modalPresentationStyle = .fullScreen
+        camera.navigationItem.title = "Scan desktop pairing code"
+        camera.navigationItem.leftBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .cancel, target: self, action: #selector(cancelScan)
+        )
+        scanning = (camera, id)
+        present(shell, animated: true) {
+            do { try camera.startScanning() }
+            catch {
+                self.cancelScan()
+                self.lastMessage = "Couldn’t start the camera."
+                self.publish()
             }
         }
     }

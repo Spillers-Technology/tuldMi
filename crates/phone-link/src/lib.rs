@@ -264,13 +264,24 @@ async fn send_offer(
         .build()
         .map_err(|_| "Couldn’t start secure transfer.")?;
     let mut bytes = visit.encode()?;
-    let response = client.post(format!("https://{host}:{port}{PATH}"))
+    let request = client.post(format!("https://{host}:{port}{PATH}"))
         .bearer_auth(token)
         .header(header::CONTENT_TYPE, CONTENT_TYPE)
         .body(std::mem::take(&mut *bytes))
-        .send()
-        .await
-        .map_err(|_| "Couldn’t reach the desktop securely. Check Wi-Fi and scan a fresh code.")?;
+        .build()
+        .map_err(|_| "Couldn’t prepare secure transfer.")?;
+    // iOS may deny the first connection while presenting its Local Network permission prompt.
+    let permission_deadline = Instant::now() + Duration::from_secs(20);
+    let response = loop {
+        let attempt = request.try_clone().ok_or("Couldn’t prepare secure transfer.")?;
+        match client.execute(attempt).await {
+            Ok(response) => break response,
+            Err(error) if cfg!(target_os = "ios") && error.is_connect() && Instant::now() < permission_deadline => {
+                time::sleep(Duration::from_millis(900)).await;
+            }
+            Err(_) => return Err("Couldn’t reach the desktop securely. Check Wi-Fi and local network access, then scan a fresh code.".into()),
+        }
+    };
     if response.status() == StatusCode::UNAUTHORIZED {
         return Err("This pairing code has expired. Scan a fresh code.".into());
     }

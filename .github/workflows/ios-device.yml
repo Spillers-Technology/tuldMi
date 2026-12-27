@@ -36,7 +36,7 @@ jobs:
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
           export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--target=arm64-apple-ios17.0 -isysroot $SDKROOT"
-          cargo build --release --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios
+          cargo build --locked --release --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios
       - name: Build unsigned device archive
         run: |
           xcodebuild -project ios/TuldMiPhone.xcodeproj -scheme TuldMiPhone \

@@ -37,7 +37,7 @@ jobs:
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
           export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--target=arm64-apple-ios17.0-simulator -isysroot $SDKROOT"
-          cargo build --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios-sim
+          cargo build --locked --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios-sim
       - name: Compile unsigned iOS app
         run: |
           xcodebuild -project ios/TuldMiPhone.xcodeproj -scheme TuldMiPhone \

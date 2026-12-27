@@ -31,6 +31,7 @@ class MainActivity : TauriActivity() {
     private var browser: WebView? = null
     private var coverGeneration = 0L
     private var scanner: Dialog? = null
+    private var pendingScan: Long? = null
     private var sendingVisit = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,6 +66,10 @@ class MainActivity : TauriActivity() {
         visible = true
         if (allowed()) browser?.alpha = 1f
         if (startOnResume) startIfReady()
+        pendingScan?.let { id ->
+            pendingScan = null
+            sendVisit(id)
+        }
     }
 
     override fun onPause() {
@@ -86,6 +91,7 @@ class MainActivity : TauriActivity() {
     private fun lock() {
         unlocked = false
         startOnResume = false
+        pendingScan = null
         message = null
         session.stopPlayback()
     }
@@ -156,8 +162,10 @@ class MainActivity : TauriActivity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA)) {
                 if (!granted(Manifest.permission.CAMERA)) {
                     message = "Allow camera access to scan the desktop’s pairing code."
-                } else if (allowed()) {
+                } else if (unlocked && visible) {
                     sendVisit(id)
+                } else if (unlocked) {
+                    pendingScan = id
                 }
             }
             return
