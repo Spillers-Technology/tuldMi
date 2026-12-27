@@ -26,24 +26,14 @@ public static class McpTestWindows {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder text, int max);
-
-    public static bool Visible(int processId) {
-        bool visible = false;
+    public static IntPtr[] Visible(int processId) {
+        var visible = new System.Collections.Generic.List<IntPtr>();
         if (!EnumWindows((window, arg) => {
             GetWindowThreadProcessId(window, out uint owner);
-            if (owner == processId && IsWindowVisible(window)) {
-                var title = new System.Text.StringBuilder(256);
-                var type = new System.Text.StringBuilder(256);
-                GetWindowText(window, title, 256);
-                GetClassName(window, type, 256);
-                Console.WriteLine("Window: " + window + " " + title + " / " + type);
-                visible = true;
-            }
+            if (owner == processId && IsWindowVisible(window)) visible.Add(window);
             return true;
         }, IntPtr.Zero)) throw new InvalidOperationException("Could not enumerate windows");
-        return visible;
+        return visible.ToArray();
     }
 }
 '@
@@ -89,7 +79,7 @@ function Test-ConnectionOverPipes {
         $result = Read-Reply $child 3
         if ($result.isError -ne $true) { throw 'Unconsented search succeeded' }
         $child.Refresh()
-        if ($child.HasExited -or [McpTestWindows]::Visible($child.Id)) { throw 'Unexpected GUI or early exit in MCP mode' }
+        if ($child.HasExited -or [McpTestWindows]::Visible($child.Id).Length -ne 0) { throw 'Unexpected GUI or early exit in MCP mode' }
         $writer.Close()
         if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0) { throw 'MCP did not exit cleanly at EOF' }
         if ($child.StandardOutput.ReadToEnd().Length -ne 0) { throw 'Non-protocol stdout from MCP' }
@@ -120,24 +110,31 @@ try {
             $ready = Get-ChildItem -LiteralPath "$library\logs" -File -Filter 'tuldmi.log*' |
                 Select-String -SimpleMatch 'tuldMi ready' -Quiet
         }
-    } until (($ready -and $desktop.MainWindowHandle -ne [IntPtr]::Zero) -or [DateTime]::UtcNow -gt $deadline)
-    if (-not $ready -or -not [McpTestWindows]::Visible($desktop.Id)) { throw 'Desktop did not initialize a window' }
+    } until (($ready -and $desktop.MainWindowTitle -eq 'tuldMi') -or [DateTime]::UtcNow -gt $deadline)
+    $main = $desktop.MainWindowHandle
+    if (-not $ready -or $desktop.MainWindowTitle -ne 'tuldMi' -or $main -notin [McpTestWindows]::Visible($desktop.Id)) {
+        throw 'Desktop did not initialize a window'
+    }
     # Hide the window without closing the desktop. An accidental single-instance
     # handoff would make that window visible again.
-    Write-Host "Main handle $($desktop.MainWindowHandle)"
-    [void][McpTestWindows]::ShowWindowAsync($desktop.MainWindowHandle, 0)
+    [void][McpTestWindows]::ShowWindowAsync($main, 0)
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
-        Start-Sleep -Milliseconds 1000
+        Start-Sleep -Milliseconds 250
         if ($desktop.HasExited) { throw 'Desktop exited while hiding' }
-        $visible = [McpTestWindows]::Visible($desktop.Id)
-    } until (-not $visible -or [DateTime]::UtcNow -gt $deadline)
-    if ($visible) { throw 'Desktop did not hide' }
+        # Tao and the single-instance plugin own internal event windows that
+        # remain present even with the main window hidden.
+        $baseline = [McpTestWindows]::Visible($desktop.Id)
+    } until ($main -notin $baseline -or [DateTime]::UtcNow -gt $deadline)
+    if ($main -in $baseline) { throw 'Desktop did not hide' }
     $before = Get-MicrophoneUse
     Test-ConnectionOverPipes
     Start-Sleep -Milliseconds 500
     $desktop.Refresh()
-    if ($desktop.HasExited -or [McpTestWindows]::Visible($desktop.Id)) { throw 'MCP interrupted the running desktop' }
+    if ($desktop.HasExited) { throw 'MCP interrupted the running desktop' }
+    foreach ($window in [McpTestWindows]::Visible($desktop.Id)) {
+        if ($window -notin $baseline) { throw 'MCP showed a desktop window' }
+    }
     if ((Get-MicrophoneUse) -ne $before) { throw 'Microphone use during concurrent MCP' }
     Write-Host 'Installed MCP passed with the same desktop process hidden. No new microphone usage recorded by Windows.'
 } finally {
