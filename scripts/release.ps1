@@ -60,9 +60,12 @@ try {
         # Tauri runs signCommand for the app executable (before it is packed into the
         # installer), the uninstaller, and the installer itself. %1 is the file to sign.
         $script = (Join-Path $PSScriptRoot 'sign-windows.ps1')
+        # Keep CI callbacks in the same PowerShell edition as the release job.
+        # Windows PowerShell 5.1 can inherit incompatible module paths from pwsh.
+        $signHost = if ($env:TULDMI_SIGN_CI -eq '1') { 'pwsh' } else { 'powershell' }
         $overlay = @{ bundle = @{ windows = @{ signCommand = @{
-            cmd  = 'powershell'
-            args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Files', '%1')
+            cmd  = $signHost
+            args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Files', '%1')
         } } } } | ConvertTo-Json -Depth 6 -Compress
         $overlayPath = Join-Path ([IO.Path]::GetTempPath()) "tuldmi-sign-$([guid]::NewGuid()).json"
         [IO.File]::WriteAllText($overlayPath, $overlay, (New-Object System.Text.UTF8Encoding $false))

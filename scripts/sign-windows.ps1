@@ -29,6 +29,10 @@ if ($Endpoint -notmatch '^https://[a-z0-9]+\.codesigning\.azure\.net/?$') {
     throw "Endpoint '$Endpoint' is not a regional Artifact Signing endpoint (e.g. https://eus.codesigning.azure.net)."
 }
 if ($env:TULDMI_SIGN_CI -eq '1') {
+    # Fail before requesting a signature if this runtime cannot verify it.
+    if ($PSVersionTable.PSEdition -ne 'Core') { throw 'CI signing requires PowerShell 7.' }
+    Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+    Get-Command Get-AuthenticodeSignature -Module Microsoft.PowerShell.Security -ErrorAction Stop | Out-Null
     foreach ($name in 'TULDMI_SIGN_ENDPOINT', 'TULDMI_SIGN_ACCOUNT', 'TULDMI_SIGN_PROFILE', 'TULDMI_SIGN_EXPECTED_SUBJECT', 'TULDMI_SIGN_DLIB') {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
             throw "Missing CI signing configuration: $name"
