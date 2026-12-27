@@ -18,7 +18,7 @@ Open a finished visit and choose **Upgrade whole visit** to reprocess all its sa
 
 A pairing code is valid for five minutes and accepts one visit. The transfer uses TLS over the local network. The audio and timestamps travel over that connection. Visit text is generated again on the desktop. A retry with a new code keeps the original visit ID, so clips aren’t duplicated.
 
-Two-microphone visits need an updated desktop app. They transfer the rendered audio and include the phone's transcript when the whole visit has finished transcribing. The desktop labels these visits as conversations. Me-only assistant queries exclude them. Settings on the main desktop app can copy phone visits with available audio from the old Phone Link library, leaving the original library intact.
+Two-microphone visits need an updated desktop app. They transfer the rendered audio and include the phone's transcript when the whole visit has finished transcribing. The desktop labels these visits as conversations. Me-only assistant queries exclude them. Settings on the main desktop app can copy phone visits from the old Phone Link library, including a saved transcript whose audio has expired. The original library stays intact.
 
 ## Build and verify
 

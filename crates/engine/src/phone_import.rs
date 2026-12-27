@@ -64,17 +64,22 @@ impl Engine {
                 return Err(Error::Other("Invalid visit clip bounds".into()));
             }
             previous_offset = clip.offset_ms;
-            let samples = Zeroizing::new(decode_ogg_opus_bounded(Cursor::new(&*clip.opus), 32 * 16_000)?);
-            if (samples.len() as i64 / 16).abs_diff(clip.duration_ms) > 1 {
-                return Err(Error::Other("Visit clip duration does not match the audio".into()));
-            }
+            let peak_data = if clip.opus.is_empty() && clip.transcript.is_some() {
+                None
+            } else {
+                let samples = Zeroizing::new(decode_ogg_opus_bounded(Cursor::new(&*clip.opus), 32 * 16_000)?);
+                if (samples.len() as i64 / 16).abs_diff(clip.duration_ms) > 1 {
+                    return Err(Error::Other("Visit clip duration does not match the audio".into()));
+                }
+                Some(peaks(&samples))
+            };
             let date = chrono::DateTime::from_timestamp_millis(start)
                 .ok_or_else(|| Error::Other("Invalid visit timestamp".into()))?
                 .with_timezone(&chrono::Local);
             let clip_id = Uuid::now_v7();
             let dir = store.data_dir().join("audio").join(date.format("%Y/%m/%d").to_string());
             let path = dir.join(format!("{clip_id}.ogg"));
-            prepared.push((clip_id, start, end, dir, path, clip, peaks(&samples)));
+            prepared.push((clip_id, start, end, dir, path, clip, peak_data));
         }
         let _gate = shared.persist_gate.lock();
         if let Some(clips) = store.received_visit(id)? {
@@ -83,22 +88,20 @@ impl Engine {
         let mut written = Vec::with_capacity(prepared.len());
         let inserted = (|| {
             let mut events = Vec::with_capacity(prepared.len());
-            for (clip_id, start, end, dir, path, mut clip, peaks) in prepared {
-                std::fs::create_dir_all(&dir)?;
-                let bytes = store.write_audio(&path, std::mem::take(&mut *clip.opus))?;
-                written.push(path.clone());
+            for (clip_id, start, end, dir, path, mut clip, peak_data) in prepared {
+                let audio = if let Some(peaks) = peak_data {
+                    std::fs::create_dir_all(&dir)?;
+                    let bytes = store.write_audio(&path, std::mem::take(&mut *clip.opus))?;
+                    written.push(path.clone());
+                    Some(NewAudio { path, sample_rate: 16_000, duration_ms: clip.duration_ms,
+                        bytes: bytes as i64, peaks })
+                } else { None };
                 events.push((clip_id, NewEvent {
                     session_id: id,
                     source: Source::Mic,
                     started_at: start,
                     ended_at: end,
-                    audio: Some(NewAudio {
-                        path,
-                        sample_rate: 16_000,
-                        duration_ms: clip.duration_ms,
-                        bytes: bytes as i64,
-                        peaks,
-                    }),
+                    audio,
                 }, clip.transcript.take()));
             }
             store.insert_phone_visit(id, started_at, ended_at, mixed, &events)
@@ -136,7 +139,11 @@ impl Engine {
                 let mut total = 0usize;
                 let mut clips = Vec::new();
                 for (event, from, to, text) in source.previous_phone_clips(id)? {
-                    let opus = Zeroizing::new(source.playback_audio(event)?);
+                    let opus = Zeroizing::new(match source.playback_audio(event) {
+                        Ok(audio) => audio,
+                        Err(_) if text.as_ref().is_some_and(|text| !text.trim().is_empty() && text.len() <= 16_384) => Vec::new(),
+                        Err(error) => return Err(error),
+                    });
                     total = total.saturating_add(opus.len());
                     if total > 24 * 1024 * 1024 {
                         return Err(Error::Other("The visit is too large to migrate".into()));

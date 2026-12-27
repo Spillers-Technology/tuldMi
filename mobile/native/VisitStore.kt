@@ -235,6 +235,21 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
             cipher.open("audio:${it.getLong(0)}:$id", it.getBlob(1))
         }
 
+    @Synchronized internal fun retainedStems(id: Long): List<ByteArray> =
+        db.rawQuery("SELECT visit,stems FROM segments WHERE id=?", arrayOf(id.toString())).use {
+            check(it.moveToFirst())
+            if (it.isNull(1)) return@use emptyList()
+            val plain = cipher.open("stems:${it.getLong(0)}:$id", it.getBlob(1))
+            try {
+                val buffer = ByteBuffer.wrap(plain)
+                List(2) {
+                    val count = buffer.int
+                    check(count in 1..buffer.remaining())
+                    ByteArray(count).also { track -> buffer.get(track) }
+                }.also { check(!buffer.hasRemaining()) }
+            } finally { plain.fill(0) }
+        }
+
     @Synchronized fun complete(id: Long, text: String) {
         db.rawQuery("SELECT visit,detail FROM segments WHERE id=?", arrayOf(id.toString())).use {
             if (!it.moveToFirst()) return // Deleted while inference was running.
@@ -372,6 +387,10 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
         val includeText = header.optBoolean("mixed") && segments(visit).all {
             it.getString("status") == "done" && it.optString("text").toByteArray().size <= 16_384
         }
+        if (header.optBoolean("mixed")) {
+            val upgrading = db.rawQuery("SELECT 1 FROM upgrades WHERE visit=?", arrayOf(visit.toString())).use { it.moveToFirst() }
+            check(includeText && !upgrading) { "Wait for this visit’s transcript or upgrade to finish before sending it." }
+        }
         db.rawQuery("SELECT id,detail,audio FROM segments WHERE visit=? ORDER BY id",
             arrayOf(visit.toString())).use {
             while (it.moveToNext()) {
@@ -408,6 +427,14 @@ internal class VisitStore(context: Context, private val alias: String = "tuldmi-
     @Synchronized fun playbackClips(visit: Long): List<Long> {
         check(!header(visit).isNull("endedAt"))
         return segments(visit).map { it.getLong("id") }
+    }
+
+    @Synchronized fun pinnedInputs(visit: Long): List<String> = header(visit).optJSONArray("pinnedInputs")?.let {
+        (0 until it.length()).map(it::getString)
+    } ?: emptyList()
+
+    @Synchronized fun pinInputs(visit: Long, ids: List<String>) {
+        save(visit, header(visit).put("pinnedInputs", JSONArray(ids)))
     }
 
     @Synchronized fun delete(visit: Long) {

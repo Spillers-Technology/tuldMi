@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -295,6 +296,11 @@ class MainActivity : TauriActivity() {
                             "replayVisit" -> session.replayVisit(arg.toLong())
                             "stopPlayback" -> session.stopPlayback()
                             "copy", "copyPlain" -> copy(arg.toLong(), name == "copyPlain")
+                            "shareTranscript" -> {
+                                val text = session.transcript(arg.toLong(), plain = false)
+                                if (allowed()) startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share visit transcript"))
+                            }
                             "sendDesktop" -> sendVisit(arg.toLong())
                         }
                     }

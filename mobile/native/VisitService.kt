@@ -255,6 +255,7 @@ class VisitService : Service() {
                     start = System.currentTimeMillis()
                     session.origin = SystemClock.elapsedRealtime()
                     visit = session.store.begin(start, session.inputLabels)
+                    session.activeVisitId = visit
                 }
                 try {
                     read(recorder, base, sampleRate, input)
@@ -278,22 +279,25 @@ class VisitService : Service() {
             start = System.currentTimeMillis()
             session.origin = SystemClock.elapsedRealtime()
             visit = session.store.begin(start, session.inputLabels)
+            session.activeVisitId = visit
         }
-        VisitDualInput(microphones, choice).use { stream ->
+        VisitDualInput(microphones, choice, session.store.pinnedInputs(visit)).use { stream ->
             stream.start { !commands.stopRequested }
             val deadline = SystemClock.elapsedRealtime() + 3_000
             while (!commands.stopRequested && !stream.available()) {
                 if (SystemClock.elapsedRealtime() >= deadline) throw MicrophoneUnavailable(stream.reconnectable(),
                     "Both microphones couldn’t stay available. Reconnect them or choose one microphone.")
-                stream.read()
+                stream.discardUnconfirmed()
                 SystemClock.sleep(20)
             }
             if (commands.stopRequested) return
+            session.store.pinInputs(visit, stream.ids)
             NativeSpeech.beginCapture(this, dual = true)
             val base = session.elapsed
             var samples = 0L
             var last = SystemClock.elapsedRealtime()
             var lastMeter = 0L
+            var identicalFrames = 0
             try {
                 while (!commands.stopRequested && !commands.pauseRequested) {
                     val now = SystemClock.elapsedRealtime()
@@ -312,10 +316,26 @@ class VisitService : Service() {
                         throw MicrophoneUnavailable(detail = "Microphone processing fell behind. This visit is paused.")
                     }
                     if (now - lastMeter > 180) {
+                        val signal = pair.first.indices.sumOf { index ->
+                            val a = pair.first[index] / 32_768.0
+                            val b = pair.second[index] / 32_768.0
+                            a * a + b * b
+                        }
+                        if (signal > pair.first.size * 0.000_01) {
+                            val difference = pair.first.indices.sumOf { index ->
+                                val delta = (pair.first[index] - pair.second[index]) / 32_768.0
+                                delta * delta
+                            }
+                            identicalFrames = if (difference < signal * 0.000_05) identicalFrames + pair.first.size else 0
+                        }
+                        val duplicate = identicalFrames >= 4_800
+                        if (duplicate && choice == "both") throw MicrophoneUnavailable(detail =
+                            "Both requested microphones are delivering the same feed. Choose one input or reconnect the headset.")
                         session.liveInputs = JSONArray().apply {
                             for ((index, channel) in listOf(pair.first, pair.second).withIndex()) {
+                                if (duplicate && index == 1) break
                                 val rms = sqrt(channel.sumOf { val value = it / 32_768.0; value * value } / channel.size)
-                                put(JSONObject().put("name", stream.names[index]).put("level", sqrt(rms))
+                                put(JSONObject().put("name", if (duplicate) "Receiver · mixed feed" else stream.names[index]).put("level", sqrt(rms))
                                     .put("label", session.inputLabels.getOrNull(index) ?: ""))
                             }
                         }

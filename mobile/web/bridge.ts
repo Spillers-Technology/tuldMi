@@ -74,7 +74,7 @@ type Action = "unlock" | "lock" | "start" | "startManual" | "pause" | "resume" |
   | "enableAutoResume" | "disableAutoResume"
   | "listMics" | "selectMic"
   | "startMicTest" | "startReceiverTest" | "stopMicTest" | "clearMicTest" | "replayPhoneMic" | "replayHeadsetMic"
-  | "delete" | "retention" | "replay" | "replayVisit" | "stopPlayback" | "copy" | "copyPlain" | "sendDesktop"
+  | "delete" | "retention" | "replay" | "replayVisit" | "stopPlayback" | "copy" | "copyPlain" | "shareTranscript" | "sendDesktop"
   | "downloadSmall" | "downloadLarge" | "upgradeSmall" | "upgradeLarge" | "chargeSmall" | "chargeLarge"
   | "pauseUpgrades" | "playUpgrades" | "retryUpgrade" | "cancelUpgrade";
 

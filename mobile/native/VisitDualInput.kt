@@ -10,7 +10,8 @@ import android.os.SystemClock
 import kotlin.math.abs
 
 /** Routes two device inputs or two receiver channels into one monotonic visit clock. */
-internal class VisitDualInput(private val inputs: VisitMicrophones, private val choice: String) : AutoCloseable {
+internal class VisitDualInput(private val inputs: VisitMicrophones, private val choice: String,
+                              private val pinned: List<String>) : AutoCloseable {
     private val active = mutableListOf<AudioRecord>()
     private val stereo = choice.startsWith("stereo:")
     private val selected = inputs.options()
@@ -22,6 +23,7 @@ internal class VisitDualInput(private val inputs: VisitMicrophones, private val 
     private var firstPacket = true
     var names = emptyList<String>()
         private set
+    val ids get() = listOfNotNull(first.id, second?.id)
 
     @SuppressLint("MissingPermission")
     fun start(continueCapture: () -> Boolean) {
@@ -33,9 +35,10 @@ internal class VisitDualInput(private val inputs: VisitMicrophones, private val 
             open(MediaRecorder.AudioSource.MIC, AudioFormat.CHANNEL_IN_STEREO, first)
             names = listOf("${inputs.name(first.device)} · Left", "${inputs.name(first.device)} · Right")
         } else {
-            first = selected.firstOrNull { it.device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+            first = selected.firstOrNull { it.device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC &&
+                (pinned.isEmpty() || it.id == pinned.first()) }
                 ?: throw MicrophoneUnavailable(detail = "The phone microphone isn’t available.")
-            val headset = selected.filter { it.headset }.singleOrNull()
+            val headset = selected.filter { it.headset && (pinned.isEmpty() || it.id == pinned.last()) }.singleOrNull()
                 ?: throw MicrophoneUnavailable(true, "Connect one supported headset microphone, or choose a single input.")
             second = headset
             inputs.routeHeadset(headset, continueCapture)
@@ -58,11 +61,11 @@ internal class VisitDualInput(private val inputs: VisitMicrophones, private val 
     }
 
     fun available(): Boolean {
-        if (inputs.busy() || active.any { it.activeRecordingConfiguration?.isClientSilenced == true }) return false
+        if (inputs.busy() || active.any { it.activeRecordingConfiguration?.isClientSilenced != false }) return false
         val a = active[0].routedDevice
         if (!inputs.matches(first, a)) return false
         if (stereo) {
-            if (active[0].activeRecordingConfiguration?.format?.channelCount == 1) throw monoReceiver()
+            if ((active[0].activeRecordingConfiguration?.format?.channelCount ?: 0) < 2) throw monoReceiver()
             return true
         }
         val b = active[1].routedDevice
@@ -72,6 +75,17 @@ internal class VisitDualInput(private val inputs: VisitMicrophones, private val 
     private fun monoReceiver() = MicrophoneUnavailable(detail = "This receiver delivers one mixed channel. Choose its single input to continue.")
 
     fun reconnectable() = inputs.busy() || inputs.find(first.id) == null || second?.let { inputs.find(it.id) == null } == true
+
+    fun discardUnconfirmed() {
+        if (stereo) {
+            active[0].read(interleaved, 0, interleaved.size, AudioRecord.READ_NON_BLOCKING)
+        } else {
+            for (input in listOfNotNull(left, right)) {
+                input.fill()
+                input.skip(input.remaining)
+            }
+        }
+    }
 
     fun read(): Pair<ShortArray, ShortArray>? {
         if (stereo) {

@@ -51,6 +51,7 @@ class VisitSession private constructor(private val context: Context) {
     @Volatile internal var activeMicName: String? = null
     @Volatile internal var inputLabels: List<String> = emptyList()
         private set
+    @Volatile internal var activeVisitId: Long? = null
     @Volatile internal var liveInputs = JSONArray()
     @Volatile private var playingId: Long? = null
     @Volatile private var playingVisitId: Long? = null
@@ -83,6 +84,7 @@ class VisitSession private constructor(private val context: Context) {
 
     private fun restorePaused(saved: Triple<Long, Long, Long>) {
         recovered = saved
+        activeVisitId = saved.first
         recoveredMs = maxOf(saved.third, System.currentTimeMillis()) - saved.second
         origin = SystemClock.elapsedRealtime()
         commands.recover()
@@ -160,6 +162,7 @@ class VisitSession private constructor(private val context: Context) {
     internal fun selectMic(id: String) {
         if (commands.state != "idle" && commands.state != "paused") return
         if (id == "system" || id == "both" && Build.VERSION.SDK_INT >= 31 || microphones.find(id.removePrefix("stereo:")) != null) {
+            activeVisitId?.let { store.pinInputs(it, emptyList()) }
             check(preferences.edit().putString("visitMicrophone", id).commit())
             commands.disableAutomaticResume()
         }
@@ -167,7 +170,11 @@ class VisitSession private constructor(private val context: Context) {
 
     internal fun selectedMicAvailable(): Boolean = when (val selected = selectedMic) {
         "system" -> true
-        "both" -> microphones.options().count { it.headset } == 1
+        "both" -> activeVisitId?.let { visit ->
+            val pinned = store.pinnedInputs(visit)
+            if (pinned.isEmpty()) microphones.options().count { it.headset } == 1
+            else pinned.all { microphones.find(it) != null }
+        } ?: false
         else -> microphones.find(selected.removePrefix("stereo:")) != null
     }
 
@@ -185,6 +192,7 @@ class VisitSession private constructor(private val context: Context) {
         origin = 0L
         recoveredMs = 0L
         recovered = null
+        activeVisitId = null
         commands.finish()
         kick()
     }

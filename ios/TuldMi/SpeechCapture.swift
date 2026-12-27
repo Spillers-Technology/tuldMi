@@ -24,6 +24,8 @@ final class SpeechCapture {
     private var lastInputFrame: AVAudioFramePosition?
     private let levelLock = NSLock()
     private var inputLevels: [Float] = []
+    private var identicalSamples = 0
+    private var duplicateFeed = false
     private let queue = DispatchQueue(label: "tuldmi.capture", qos: .userInitiated)
     private let pending = DispatchSemaphore(value: 16)
     private let onClips: ([PhoneCaptureClip]) -> Void
@@ -53,13 +55,14 @@ final class SpeechCapture {
         return audio.availableInputs ?? []
     }
 
-    @MainActor func start() async throws {
+    @MainActor func start(pinned: [String], pin: ([String]) throws -> Void) async throws {
         let audio = AVAudioSession.sharedInstance()
         do {
             if dual {
                 let receiver = choice.hasPrefix("stereo:")
-                let route = try await DualInputRoute.open(receiver: receiver, selected: receiver ? String(choice.dropFirst(7)) : nil)
+                let route = try await DualInputRoute.open(receiver: receiver, selected: receiver ? String(choice.dropFirst(7)) : nil, pinned: pinned)
                 guard route.inputs.count >= 2 else { throw RouteError(message: "This receiver provides one mixed channel. Choose its single-mic input to continue.") }
+                try pin(route.ports.map(\.uid))
                 assignedChannels = Array(route.inputs.prefix(2))
                 inputNames = receiver ? ["Left channel", "Right channel"] : route.ports.map(\.portName)
             } else {
@@ -124,6 +127,7 @@ final class SpeechCapture {
     }
 
     func levels() -> [Float] { levelLock.withLock { inputLevels } }
+    func hasDuplicateFeed() -> Bool { levelLock.withLock { duplicateFeed } }
 
     private func convert(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime, converter: AVAudioConverter, output: AVAudioFormat) {
         if dual && time.isSampleTimeValid {
@@ -164,7 +168,16 @@ final class SpeechCapture {
                 let levels = [samples, right].map { samples in
                     sqrt(sqrt(samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(max(samples.count, 1))))
                 }
-                levelLock.withLock { inputLevels = levels }
+                let (signal, difference) = zip(samples, right).reduce((Float.zero, Float.zero)) { totals, pair in
+                    let delta = pair.0 - pair.1
+                    return (totals.0 + pair.0 * pair.0 + pair.1 * pair.1, totals.1 + delta * delta)
+                }
+                if signal > Float(max(samples.count, 1)) * 0.000_01 {
+                    identicalSamples = difference < signal * 0.000_05 ? identicalSamples + samples.count : 0
+                }
+                let duplicate = identicalSamples >= 8_000
+                levelLock.withLock { inputLevels = levels; duplicateFeed = duplicate }
+                if duplicate && choice == "both" { onFailure(); return }
             }
             if !push(samples, right: right) { onFailure() }
         }

@@ -398,6 +398,7 @@ function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; s
   const backlog = queue(visit.segments);
   const finished = visit.endedAt != null || visit.interrupted;
   const canCopy = finished && !backlog && visit.segments.some(s => s.text?.trim());
+  const waitingForTransfer = !!visit.mixed && (!!backlog || !!data.upgrades?.jobs.some(job => job.visitId === visit.id));
   return (
     <section>
       <h1>Visit transcript</h1>
@@ -410,11 +411,13 @@ function Detail({ visit, data, send, search }: { visit: Visit; data: Unlocked; s
       {canCopy && <div className="panel">
         <button className="primary wide" onClick={() => send(plain ? "copyPlain" : "copy", visit.id)}><Copy />Copy whole visit</button>
         <label className="check"><input type="checkbox" checked={plain} onChange={e => setPlain(e.target.checked)} />Plain text without timestamps</label>
+        <button className="secondary wide" onClick={() => send("shareTranscript", visit.id)}>Share transcript</button>
       </div>}
       {data.phoneTransfer && finished && visit.segments.length > 0 &&
-        <button className="secondary wide" disabled={data.sendingVisit || data.state !== "idle"} onClick={() => send("sendDesktop", visit.id)}>
+        <button className="secondary wide" disabled={waitingForTransfer || data.sendingVisit || data.state !== "idle"} onClick={() => send("sendDesktop", visit.id)}>
           <QrCode />{data.sendingVisit ? "Sending visit…" : "Send to desktop"}
         </button>}
+      {waitingForTransfer && data.phoneTransfer && <p>Send this visit when its transcript upgrade or initial transcription is complete.</p>}
       {backlog && <p className="notice">{backlog}. Copy is available after transcription finishes.</p>}
       {finished && !backlog && visit.segments.length > 0 && <UpgradeVisit visit={visit} data={data} send={send} />}
       {data.state !== "idle" && <p>Stop recording before playback.</p>}

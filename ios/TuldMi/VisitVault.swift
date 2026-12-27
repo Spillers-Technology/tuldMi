@@ -22,6 +22,7 @@ struct PhoneVisit: Codable {
     var upgrade: TranscriptUpgrade?
     var mixed: Bool?
     var inputLabels: [String]?
+    var pinnedInputs: [String]?
 
     var savedThrough: Int64 {
         startedAt + (segments.last.map { $0.offsetMs + $0.durationMs } ?? 0)
@@ -163,6 +164,9 @@ final class VisitVault {
             throw VisitFailure.invalid
         }
         let includeText = visit.mixed == true && visit.segments.allSatisfy { $0.status == "done" && ($0.text?.utf8.count ?? 0) <= 16_384 }
+        if visit.mixed == true && (!includeText || visit.upgrade != nil) {
+            throw RouteError(message: "Wait for this visit’s transcript or upgrade to finish before sending it.")
+        }
         var bytes = 0
         let clips = try visit.segments.map { clip in
             let opus = try audio(clip, visit: visit)

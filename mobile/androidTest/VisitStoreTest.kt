@@ -218,6 +218,28 @@ class VisitStoreTest {
         assertEquals(1, JSONObject(store.transfer(visit)).getInt("version"))
     }
 
+    @Test fun mixedVisitRetainsBothStemsAcrossUpgradeAndDeletesThemWithTheVisit() {
+        val visit = store.begin(old, listOf("Phone input", "Headset input"))
+        val a = byteArrayOf(4, 6, 8)
+        val b = byteArrayOf(13, 15, 17)
+        store.append(visit, 250, 1_000, audio, listOf(a, b))
+        store.update(visit, old + 2_000, end = true)
+        val clip = checkNotNull(store.next())
+        store.complete(clip, speech)
+        store.queueUpgrade(visit, PhoneModel.SMALL, chargingOnly = true)
+        assertTrue(runCatching { store.transfer(visit) }.isFailure)
+        store.saveUpgrade(checkNotNull(store.nextUpgrade(onPower = true)), "Upgraded synthetic phrase", 500)
+        reopen()
+        val stems = store.retainedStems(clip)
+        assertTrue(stems[0].contentEquals(a) && stems[1].contentEquals(b))
+        val bundle = JSONObject(store.transfer(visit))
+        assertEquals(2, bundle.getInt("version"))
+        assertEquals(250L, bundle.getJSONArray("clips").getJSONObject(0).getLong("offsetMs"))
+        assertEquals("Upgraded synthetic phrase", bundle.getJSONArray("clips").getJSONObject(0).getString("transcript"))
+        store.delete(visit)
+        assertTrue(runCatching { store.retainedStems(clip) }.isFailure)
+    }
+
     @Test fun deleteDuringInferenceCannotRepublishDeletedVisit() {
         val visit = store.begin(old)
         store.append(visit, 0, 1_000, audio)

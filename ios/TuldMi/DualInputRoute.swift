@@ -10,7 +10,7 @@ import AVFoundation
         [.usbAudio, .lineIn, .headsetMic].contains(port.portType)
     }
 
-    static func open(receiver: Bool, selected: String?) async throws -> DualInputRoute {
+    static func open(receiver: Bool, selected: String?, pinned: [String] = []) async throws -> DualInputRoute {
         let audio = AVAudioSession.sharedInstance()
         if receiver {
             try audio.setCategory(.record, mode: .default)
@@ -23,7 +23,8 @@ import AVFoundation
         try audio.setActive(true)
         if receiver {
             let available = (audio.availableInputs ?? []).filter(isReceiver)
-            guard let port = available.first(where: { $0.uid == selected }) ?? (available.count == 1 ? available.first : nil) else {
+            let automatic = selected == nil || selected == "system"
+            guard let port = available.first(where: { $0.uid == selected }) ?? (automatic && available.count == 1 ? available.first : nil) else {
                 throw RouteError(message: "Connect the selected audio receiver or choose an available input.")
             }
             try audio.setPreferredInput(port)
@@ -40,8 +41,8 @@ import AVFoundation
         let deadline = ContinuousClock.now + .seconds(3)
         repeat {
             let ports = audio.currentRoute.inputs
-            if let phone = ports.first(where: { $0.portType == .builtInMic }),
-               let headset = ports.first(where: { headsets.contains($0.portType) }),
+            if let phone = ports.first(where: { $0.portType == .builtInMic && (pinned.isEmpty || $0.uid == pinned.first) }),
+               let headset = ports.first(where: { headsets.contains($0.portType) && (pinned.isEmpty || $0.uid == pinned.last) }),
                let a = phone.channels?.first, let b = headset.channels?.first, a.owningPortUID != b.owningPortUID {
                 return DualInputRoute(ports: [phone, headset], inputs: [a, b])
             }

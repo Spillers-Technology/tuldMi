@@ -98,6 +98,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     private var visits: [PhoneVisit] = []
     private var capture: SpeechCapture?
     private var startingCapture: Task<Void, Never>?
+    private var captureAttempt: UUID?
     private var stopDuringStart: Bool?
     private var captureOffset: Int64 = 0
     private let dualMicProbe = DualMicProbe()
@@ -376,7 +377,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         DispatchQueue.main.async { [weak self, weak engine] in
             if let self, let engine, self.capture?.ownsEngine(engine) == true {
                 self.handleInputChange()
-                if self.state == "recording" { self.pause(afterInterruption: true) }
+                if self.state == "recording" && !engine.isRunning { self.pause(afterInterruption: true) }
             }
         }
     }
@@ -418,6 +419,12 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             UserDefaults.standard.set(id, forKey: "visitMicrophone")
         }
         awaitingInputReturn = false
+        if let vault, let index = visits.firstIndex(where: { $0.id == activeId }), visits[index].pinnedInputs != nil {
+            var visit = visits[index]
+            visit.pinnedInputs = nil
+            do { try vault.save(visit); visits[index] = visit }
+            catch { lastMessage = "Couldn’t update the microphone selection. Check storage." }
+        }
     }
 
     @objc private func powerChanged() {
@@ -538,7 +545,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             }
             let activeMic = state == "recording" ? AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName : nil
             let inputLabels = visits.first(where: { $0.id == activeId })?.inputLabels ?? []
-            let inputNames = capture?.inputNames ?? []
+            let inputNames = capture?.hasDuplicateFeed() == true ? ["Receiver · mixed feed"] : capture?.inputNames ?? []
             let levels = capture?.levels() ?? []
             let live: [[String: Any]] = inputNames.enumerated().map { index, name in
                 let label = inputLabels.indices.contains(index) ? inputLabels[index] : ""
@@ -651,6 +658,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             case "replayVisit": if let id { try replayVisit(id) }
             case "stopPlayback": stopPlayback()
             case "copy", "copyPlain": if let id { copy(id, plain: name == "copyPlain") }
+            case "shareTranscript": if let id { shareTranscript(id) }
             case "sendDesktop": if let id { scan(id) }
             default: break
             }
@@ -715,19 +723,37 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
               let vad = Bundle.main.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin")
         else { throw VisitFailure.unavailable }
         let input = selectedInput
+        let attempt = UUID()
+        captureAttempt = attempt
         let candidate = try SpeechCapture(vad: vad, choice: input ?? "system") { [weak self] clips in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.record(clips, visitId: id, base: self.captureOffset)
             }
         } onFailure: { [weak self] in
-            DispatchQueue.main.async { self?.pause(afterInterruption: true) }
+            DispatchQueue.main.async {
+                guard let self, self.captureAttempt == attempt, self.state == "recording" else { return }
+                let duplicate = self.capture?.hasDuplicateFeed() == true
+                self.pause(afterInterruption: true)
+                if duplicate { self.interruptionNotice = "Both microphones delivered the same feed. Reconnect the headset or choose one microphone." }
+            }
         }
         state = "starting"
         startingCapture = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await candidate.start()
+                let pins = self.visits.first(where: { $0.id == id })?.pinnedInputs ?? []
+                try await candidate.start(pinned: pins) { ports in
+                    guard let vault = self.vault, let index = self.visits.firstIndex(where: { $0.id == id }) else {
+                        throw VisitFailure.unavailable
+                    }
+                    if self.visits[index].pinnedInputs != ports {
+                        var visit = self.visits[index]
+                        visit.pinnedInputs = ports
+                        try vault.save(visit)
+                        self.visits[index] = visit
+                    }
+                }
                 self.captureOffset = self.elapsed
                 self.capture = candidate
                 self.state = "recording"
@@ -837,6 +863,7 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             self.awaitingInputReturn = false
             self.interruptedByCall = false
             self.callResumeRetries = 0
+            self.captureAttempt = nil
             self.kick()
             self.publish()
             self.endAudioSave()
@@ -1185,9 +1212,9 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func copy(_ id: Int64, plain: Bool) {
+    private func visitTranscript(_ id: Int64, plain: Bool) -> String? {
         guard let visit = visits.first(where: { $0.id == id && $0.endedAt != nil }),
-              visit.segments.allSatisfy({ $0.status == "done" }) else { return }
+              visit.segments.allSatisfy({ $0.status == "done" }) else { return nil }
         let lines = visit.segments.compactMap { segment -> String? in
             guard let text = segment.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             if plain { return text }
@@ -1195,12 +1222,24 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
             let stamp = String(format: "%02lld:%02lld:%02lld", seconds / 3_600, seconds / 60 % 60, seconds % 60)
             return "[\(stamp)] Unknown speaker: \(text)"
         }.joined(separator: "\n")
-        guard !lines.isEmpty else { return }
+        return lines.isEmpty ? nil : lines
+    }
+
+    private func copy(_ id: Int64, plain: Bool) {
+        guard let lines = visitTranscript(id, plain: plain) else { return }
         UIPasteboard.general.setItems(
             [["public.utf8-plain-text": lines]],
             options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(300)]
         )
         lastMessage = "Transcript copied."
+    }
+
+    private func shareTranscript(_ id: Int64) {
+        guard let text = visitTranscript(id, plain: false), presentedViewController == nil else { return }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        present(sheet, animated: true)
     }
 
     private func scan(_ id: Int64) {
