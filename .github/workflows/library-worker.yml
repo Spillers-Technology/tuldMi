@@ -27,11 +27,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the lowercase registry namespace for this repository
+        id: registry
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tuldmi-worker" >> "$GITHUB_OUTPUT"
       - id: image
         uses: docker/build-push-action@v6
         with:
           context: server
           push: true
-          tags: ghcr.io/spilloid/tuldmi-worker:sha-${{ github.sha }}
+          tags: ${{ steps.registry.outputs.image }}:sha-${{ github.sha }}
       - name: Record image digest
-        run: echo 'ghcr.io/spilloid/tuldmi-worker@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '${{ steps.registry.outputs.image }}@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"

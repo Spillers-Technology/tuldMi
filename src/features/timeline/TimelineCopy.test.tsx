@@ -458,8 +458,15 @@ describe("transcript copy from the desktop routes", () => {
     expect(copy.disabled).toBe(true);
     await act(async () => gate.resume());
     expect(screen.queryByText("Transcript ready to copy.")).toBeNull();
-    await waitFor(() => expect(screen.queryByText("Synthetic line 1.")).toBeNull());
-    fireEvent.click(screen.getByText("Copy last 30 min", { selector: "button" }));
+    // The list remounts for a new query. Both rows disappear while that page loads.
+    const filteredCopy = await waitFor(() => {
+      expect(screen.queryByText("Synthetic line 1.")).toBeNull();
+      expect(screen.getByText("Synthetic line 2.")).toBeTruthy();
+      const button = screen.getByText("Copy last 30 min", { selector: "button" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      return button;
+    });
+    fireEvent.click(filteredCopy);
     await commitPreparedCopy();
     const result = clipboard.writeText.mock.calls[0][0];
     expect(result).toContain("Synthetic line 2.");
