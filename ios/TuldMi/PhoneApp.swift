@@ -186,24 +186,34 @@ final class VisitController: UIViewController, WKNavigationDelegate, DataScanner
     }
 
     private func showPageError() {
+        diagnosePage("visit screen unavailable")
         coverLabel.text = "tuldMi couldn’t open the visit screen."
         retryButton.isHidden = false
         cover.isHidden = false
     }
 
     private func revealPage() {
-        cover.isHidden = pageLoaded && (unlocked || lockedScreenReady)
+        let reveal = pageLoaded && (unlocked || lockedScreenReady)
             && UIApplication.shared.applicationState == .active
+        if reveal && !cover.isHidden { diagnosePage("visit screen ready") }
+        cover.isHidden = reveal
+    }
+
+    private func diagnosePage(_ message: String) {
+        guard ProcessInfo.processInfo.environment["TULDMI_VERIFY_UI"] == "1" else { return }
+        FileHandle.standardOutput.write(Data("tuldMi: \(message)\n".utf8))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let okay = WebPage.matches(navigationAction.request.url) && navigationAction.targetFrame?.isMainFrame == true
+        if !okay { diagnosePage("navigation declined") }
         decisionHandler(okay ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
+        diagnosePage("local page loaded")
         publish()
         revealPage()
     }
