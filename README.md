@@ -83,7 +83,7 @@ Download the English model once to transcribe, search and replay visits offline.
 
 | Platform | Status |
 |---|---|
-| Windows 11 x64 | **Supported** — mic + WASAPI loopback (verified) |
+| Windows 11 x64 with AVX2 | **Supported** — mic + WASAPI loopback (verified) |
 | Windows 10 x64 | **Unverified** — built for it, not yet tested on it |
 | Android 10+ ARM64 | [0.4.0 signed APK](https://spillerstech.us/tuldMi/android.html) |
 | iPhone, iOS 17+ | [0.2.0 build 6](https://spillerstech.us/tuldMi/phone-link.html#iphone) requires signing in Xcode |
@@ -92,9 +92,10 @@ Download the English model once to transcribe, search and replay visits offline.
 
 ## Install
 
-**Windows:** download `tuldMi_<version>_x64-setup.exe` from the
-[Windows release](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.6.0) and run it (per-user install,
-no admin rights needed). The installer, the app and the uninstaller are Authenticode-signed
+**Windows 11 x64 with AVX2** · [Download 0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) and the matching SHA-256 file.
+Choose CPU if you are unsure. Vulkan requires a graphics driver with the Vulkan loader.
+[Back up your library](docs/PRIVACY.md#upgrading-and-keeping-access) before upgrading.
+Run the installer under your existing Windows account. No administrator rights are needed. The installer, the app and the uninstaller are Authenticode-signed
 (`CN=Joseph Spillers`, Azure Artifact Signing, RFC 3161 timestamped). As a new publisher, SmartScreen
 may still show a reputation prompt for the first downloads. Verify a download with
 `Get-AuthenticodeSignature` and the published `.sha256`.

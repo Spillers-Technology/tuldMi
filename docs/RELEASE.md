@@ -87,6 +87,12 @@ Mac performance, run `bash scripts/verify-macos-gpu.sh require-metal` on an Appl
 or dispatch the workflow with GPU hardware and `require_metal=true`; a no-device result is
 explicitly unverified. The independent speaker worker remains CPU-only.
 
+For both Windows variants, build from a clean target directory. The Windows CMake
+toolchain pins Whisper to AVX2. Verify the CMake cache and Ninja compiler flags
+before signing. Transcribe a known clip on an AVX2 machine without AVX-512 as
+part of installation testing. A startup check alone misses CPU-specific faults
+in the transcription code.
+
 The default Windows desktop build includes Vulkan. Set up the Vulkan SDK and Ninja as described in
 [GPU.md](GPU.md); the end user's GPU driver supplies the Vulkan loader. Use `-CpuOnly` for a
 separate installer that does not require that loader.
@@ -155,6 +161,13 @@ callback. Keep the callback for files generated inside NSIS packaging. Its metad
 excludes credentials other than the Azure CLI session established by OIDC.
 The clients tested reject `AZURE_TOKEN_CREDENTIALS=AzureCliCredential` before
 contacting Azure. Keep the variable unset during CI signing.
+
+Run the Tauri signing callback under PowerShell 7 (`pwsh`) in CI. A nested Windows
+PowerShell 5.1 process can inherit incompatible module paths and fail to load
+`Get-AuthenticodeSignature` after a successful signature. The callback loads
+`Microsoft.PowerShell.Security` from its own PowerShell installation before signing.
+If verification fails, stop the job and check the callback log before retrying.
+Always verify the installed files again on the separate test runner.
 
 ## Publish
 

@@ -6,7 +6,7 @@ title: Install and first run
 
 For Android, see the [current signed APK and phone setup instructions](android.html). For iPhone, see the [developer archive](phone-link.html#iphone).
 
-tuldMi runs on **Windows 11 (x64)** and, as a preview, on **macOS 15.4 or later on Apple Silicon and Intel**.
+tuldMi runs on **Windows 11 (x64 with AVX2)** and, as a preview, on **macOS 15.4 or later on Apple Silicon and Intel**.
 Windows 10 is unverified: it should work, but it hasn't been tested.
 For the Debian 12 x64 source preview, see [Linux](#linux).
 
@@ -21,18 +21,36 @@ accounts or moving a library.
 
 ## Windows
 
-Download the [signed Windows installer and its checksum](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.6.0).
-Choose `tuldMi_0.6.0_x64-vulkan-setup.exe` for Vulkan or `tuldMi_0.6.0_x64-setup.exe` for CPU.
-The installer does not include a transcription model. You choose and download one during setup.
+[Windows 0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) includes Phone Link and encrypts local history under your Windows sign-in.
+**Upgrading?** [Back up your closed library](#before-upgrading-an-existing-desktop-library) first.
+Install over the previous version using the same Windows account.
 
-### Verify it (optional, recommended)
+Both Windows installers need an **AVX2-capable processor** for local transcription.
+In a VM, check that the guest can use AVX2. AVX-512 is unnecessary.
 
-The installer, the app and the uninstaller are Authenticode-signed (`CN=Joseph Spillers`, Azure
+| Download for Windows 11 x64 | Choose this installer if… | Verify |
+|---|---|---|
+| [CPU installer](https://github.com/Spillers-Technology/tuldMi/releases/download/v0.8.0/tuldMi_0.8.0_x64-cpu-setup.exe) | You’re unsure which GPU you have, use a VM, or don’t have a Vulkan driver. | [CPU checksum](https://github.com/Spillers-Technology/tuldMi/releases/download/v0.8.0/tuldMi_0.8.0_x64-cpu-setup.exe.sha256) |
+| [Vulkan installer](https://github.com/Spillers-Technology/tuldMi/releases/download/v0.8.0/tuldMi_0.8.0_x64-vulkan-setup.exe) | Your graphics driver provides Vulkan and you want GPU transcription. | [Vulkan checksum](https://github.com/Spillers-Technology/tuldMi/releases/download/v0.8.0/tuldMi_0.8.0_x64-vulkan-setup.exe.sha256) |
+
+The Vulkan app needs `vulkan-1.dll` at startup, even for CPU fallback. If the loader is missing,
+use the CPU installer. Both versions download your chosen transcription model during setup.
+
+If you use Phone Link and [AI assistants](mcp.md), review your sharing settings before
+importing visits. “Me” includes everyone audible on a single microphone, including a
+single-input phone visit. Mixed two-input visits also require Remote access. Audio
+sharing is a separate permission.
+
+### Verify the installer
+
+The installer, the app, the bundled helpers and the uninstaller are Authenticode-signed (`CN=Joseph Spillers`, Azure
 Artifact Signing, RFC 3161 timestamped). In PowerShell, from your Downloads folder:
 
 ```powershell
-Get-AuthenticodeSignature .\tuldMi_*_x64*-setup.exe | Format-List Status, SignerCertificate
-(Get-FileHash .\tuldMi_*_x64*-setup.exe -Algorithm SHA256).Hash
+# For the Vulkan installer, replace cpu with vulkan.
+$file = ".\tuldMi_0.8.0_x64-cpu-setup.exe"
+Get-AuthenticodeSignature -FilePath $file | Format-List Status, SignerCertificate, TimeStamperCertificate
+(Get-FileHash -Path $file -Algorithm SHA256).Hash
 ```
 
 `Status` should be `Valid`, and the hash should match the published `.sha256` file.
