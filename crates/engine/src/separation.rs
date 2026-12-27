@@ -372,7 +372,7 @@ impl Separation {
         }
         if let Some(event) = backfill.pending.pop() {
             let generation = shared.speakers_generation.load(Ordering::Acquire);
-            let samples = crate::encode::read_ogg_opus_16k(&event.audio_path).ok();
+            let samples = shared.store.decode_audio(&event.audio_path).ok();
             let reply = samples.as_deref().and_then(|s| self.separate_samples(shared, s));
             if reply.is_none() && samples.is_some() && self.worker.as_ref().is_none_or(|w| w.given_up_on(Kind::Separate)) {
                 // The worker is gone for the session: leave the conversation untouched.

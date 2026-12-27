@@ -14,3 +14,25 @@ __pycache__/
 src-tauri/binaries/
 # sherpa-onnx prebuilt static libraries, fetched by scripts/sherpa-libs.mjs
 /.sherpa-onnx/
+/mobile/src-tauri/gen/
+/mobile/src-tauri/target/
+/mobile/src-tauri/icons/
+/mobile/out/
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+# Local history and key handles
+tuldmi.key
+tuldmi.key.pending
+tuldmi.lock
+tuldmi.db
+tuldmi.db-*
+visits.db
+visits.db-*
+
+# Generated iOS resources, native output and project
+/ios/Resources/
+/ios/TuldMiPhone.xcodeproj/
+/ios/native/target/

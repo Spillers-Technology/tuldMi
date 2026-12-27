@@ -1,5 +1,5 @@
 //! cpal capture. On WASAPI, input on a render endpoint enables LOOPBACK. On macOS, system
-//! audio is delegated to `macos_tap`; Linux has no system source yet.
+//! audio is delegated to `macos_tap`.
 //! Use its default OUTPUT config: default_input_config rejects render endpoints
 //! in cpal 0.18.2. Stream construction, playback, and destruction share one thread.
 use super::*;

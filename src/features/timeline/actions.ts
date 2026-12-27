@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { announceClipboardIntent, CLIPBOARD_INTENT } from "../../lib/clipboard";
+import { retirePreparedTranscript, CLIPBOARD_INTENT } from "../../lib/clipboard";
 import { errorMessage } from "../../lib/ipc/backend";
 import type { SpeechEvent } from "../../lib/ipc/types";
 import { eventText, transcriptText } from "../../lib/time";
@@ -16,7 +16,7 @@ function useClipboard() {
   const toast = useToast();
   return useCallback(
     async (text: string, what: string) => {
-      announceClipboardIntent();
+      retirePreparedTranscript();
       if (!text) {
         toast.show({ level: "info", message: "No transcribed speech in this selection.", key: "copy" });
         return false;
@@ -69,7 +69,7 @@ export function useHistoryCopy() {
   }, [cancelCopy]);
 
   const copyHistory = async (read: (signal: AbortSignal) => string | Promise<string>, what: string, request?: AbortSignal) => {
-    announceClipboardIntent();
+    retirePreparedTranscript();
     if (request?.aborted) return false;
     const controller = new AbortController();
     const { signal } = controller;
@@ -144,7 +144,7 @@ export function useEventActions() {
     deleteAudio: async (ev: SpeechEvent) => {
       const ok = await confirm({
         title: "Delete this recording?",
-        message: "The audio file is removed permanently. The transcript stays in your timeline and search.",
+        message: "The local audio file is removed permanently. The transcript and any shared copy are kept.",
         confirmLabel: "Delete audio",
         danger: true,
       });
@@ -158,13 +158,16 @@ export function useEventActions() {
     remove: async (ev: SpeechEvent) => {
       const ok = await confirm({
         title: "Delete this event?",
-        message: "Its transcript and any retained audio are removed permanently. This can't be undone.",
+        message: "The transcript and retained audio are permanently removed from this computer. Any shared copy stays on the server.",
         confirmLabel: "Delete event",
         danger: true,
       });
       if (!ok) return;
       try {
+        retirePreparedTranscript();
         await backend.deleteEvent(ev.id);
+        // Another history read may have started while deletion was in flight.
+        retirePreparedTranscript();
         store.removeLocal(ev.id);
       } catch (e) {
         toast.show({ level: "error", title: "Couldn't delete event", message: errorMessage(e) });

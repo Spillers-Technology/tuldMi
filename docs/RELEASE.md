@@ -20,6 +20,65 @@
 7. A release-gate adversarial review (Codex Astra, review-only) of the diff since the last tag,
    findings adjudicated in `docs/dev-process.md`.
 
+## Storage and timeline checks
+
+Use a disposable OS account and fictional speech on each target. Upgrade a closed plaintext
+library with queued, transcribed and expired events. Check search, replay, MCP permissions,
+retention and restart. On a copy, interrupt conversion, reopen and verify the same records.
+Check the database, journal and audio directory for the synthetic markers. Withhold the OS
+key and verify that the app stops before capture and preserves the files. Test Keychain
+access from both the app and its helper after an update. On Android, run the instrumented
+VisitStore tests and follow the [phone checklist](../mobile/PHONE-TEST.md).
+The [hosted Android workflow](../.github/workflows/android-emulator.yml) tests a
+debug-signed APK pair on an isolated API 34 x86_64 emulator. Verify the release APK and
+same-signer upgrade separately on ARM64.
+
+The [desktop storage workflow](../.github/workflows/native-storage.yml) exercises each
+OS key store. On hosted Macs the MCP protocol tests open a synthetic protected library
+from a second process using the test executable's Keychain identity. Verify the installed
+helper's separate first-access prompt and persistence across updates on a signed-in Mac.
+
+Open a long history, switch days, expand clips, jump from search and select a range
+across the viewport. Confirm that older pages preserve position, live speech leaves the
+reader in place, and End returns to the newest clip.
+
+## Linux preview
+
+Build the [Debian package](INSTALL.md#linux) on Debian 12 x86-64. For a debug package,
+pass `--debug` to `scripts/linux-deb.sh` and look in `target/debug/bundle/deb/`.
+The default package must link `libvulkan.so.1` and depend on `libvulkan1`. Run
+[GPU validation](GPU.md#linux-build-and-validation) on a real Linux GPU. Save the package
+before repeating with `--cpu-only`, which must omit the Vulkan link and loader dependency.
+Inspect package dependencies and verify that the app, MCP helper, speaker worker,
+classifier, labels, VAD model and license notices are present.
+
+Use a disposable desktop session with its own audio server. With a virtual output and
+a virtual microphone remapped from its monitor, make that mic the session default.
+Run the following in the same session, substituting the virtual device names.
+
+```sh
+export RUSTUP_TOOLCHAIN=stable
+export LIBCLANG_PATH="$(llvm-config --libdir)"
+TULDMI_PULSE_TEST_SINK=simSpeaker TULDMI_PULSE_TEST_MIC=simMic \
+  cargo test --locked -p tuldmi-engine --test linux_pulse captures_virtual -- --ignored
+```
+
+Repeat on PulseAudio and PipeWire-Pulse. In a disposable session only, set
+`TULDMI_PULSE_DISPOSABLE=yes` and run the same command with the filter
+`follows_virtual_default`. This changes the default to a new null output, restores the
+original default, then removes the pinned null output and verifies capture fails closed.
+
+With consent from everyone nearby, use a private session, low speaker volume and the
+built-in mic as default for the physical test. Set
+`TULDMI_PULSE_TEST_SINK` and `TULDMI_PULSE_TEST_MIC` to those real device names,
+set `TULDMI_PULSE_CONSENT=yes` for this command only and replace `captures_virtual` with
+`captures_physical`. It plays two short tones and checks for both frequencies in order in
+memory on both paths. It prints frame counts only.
+
+Before publishing, also check physical headphones, switching outputs and unplugging
+pinned devices on a desktop. Verify pause,
+minimize, close, playback and search on restart, including with a locked keyring.
+
 ## Build
 
 The default macOS desktop build includes Metal. Its workflow checks framework linkage,
@@ -50,14 +109,39 @@ installer. Prerequisites: `az login` as an identity holding **Artifact Signing C
 Profile Signer** on the profile, the Windows SDK SignTool (10.0.22621+), and
 `winget install -e --id Microsoft.Azure.ArtifactSigningClientTools`.
 
-The build directory's `release\tuldmi.exe` always reads NotSigned after a build (Tauri restores its unpatched
-output); the signed exe is the one inside the installer. Verify by installing
-(`setup.exe /S`) and running `Get-AuthenticodeSignature` on the installed
-`%LOCALAPPDATA%\tuldMi\tuldmi.exe`, `%LOCALAPPDATA%\tuldMi\tuldmi-mcp.exe` (the MCP server
-assistants launch; Smart App Control blocks it unsigned) **and**
-`%LOCALAPPDATA%\tuldMi\tuldmi-speakers.exe` (the speaker worker the app launches). Never describe a build as signed until the published asset
-verifies `Valid` with a timestamp. CI signing (an app-registration identity, as SpoolSmith does)
-is a v0.1.x item.
+Tauri restores the unsigned build executable after bundling. The signed app is inside
+the installer. Use `scripts/verify-windows-release.ps1 -Installer <installer.exe> -Install`
+on a clean Windows account with `TULDMI_SIGN_EXPECTED_SUBJECT` set to the expected
+certificate subject or exact `CN=...`. The check verifies the checksum and timestamped
+signatures on the installer, uninstaller, app and both helpers, then checks the
+architecture and helper versions.
+
+### GitHub Actions signing
+
+Configure the GitHub `release` environment with a required reviewer and deployment
+refs limited to `main` and `v*` tags. Set its `SIGNING_ACCOUNT`, `SIGNING_PROFILE`,
+`SIGNING_ENDPOINT` and `SIGNING_EXPECTED_SUBJECT` variables for the same account,
+profile, regional endpoint and certificate subject used locally.
+
+In Azure Cloud Shell (Bash), select the subscription containing `jdspille` and run
+`bash scripts/setup-azure-signing.sh` from a trusted copy of the repository. The
+script uses the repository's customized GitHub OIDC subject and grants the dedicated
+Entra identity the signer role on `primary-profile`. Save its three printed IDs as
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets in the
+GitHub `release` environment.
+
+Dispatch the [Windows workflow](../.github/workflows/windows-library-preview.yml)
+with `sign` enabled on `main`, a `v*` tag, or a candidate branch under `release/`
+added by exact name to the environment for pre-tag acceptance. Review the commit
+SHA before approving the `release` deployment. Remove the candidate branch from
+the environment when its signing attempt is complete. The build runner compiles
+and stages unsigned x64 executables. An unprivileged runner rehearses packaging
+and installation before the protected job starts.
+The protected runner uses OIDC to sign them and package the NSIS installer. A fresh
+runner verifies and silently installs the package without Azure access. Use the
+`tuldMi-Windows-x64-Vulkan-signed` artifact from the successful verification job
+for release acceptance. Dispatch with signing disabled on an RC branch to rehearse
+bundling and installation with the unsigned preview artifact.
 
 ## Publish
 

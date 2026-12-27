@@ -81,7 +81,8 @@ Runtime:
 | Package | License | Why |
 |---|---|---|
 | react, react-dom 19 | MIT | UI |
-| @tauri-apps/api 2 | MIT / Apache-2.0 | `invoke`, `listen`, `convertFileSrc`, window controls |
+| @tauri-apps/api 2 | MIT / Apache-2.0 | `invoke`, `listen`, window controls |
+| @tanstack/react-virtual 3 | MIT | Variable-height local and shared timelines and day navigation |
 | @radix-ui/react-dialog | MIT | Accessible modal focus trap / scroll lock (dialogs, palette, confirms) |
 | @radix-ui/react-context-menu | MIT | Event right-click menu with keyboard support and collision handling |
 | @radix-ui/react-dropdown-menu | MIT | Select-style pickers and the speed menu (radio items, typeahead) |
@@ -103,5 +104,9 @@ Dev: vite, @vitejs/plugin-react, tailwindcss + @tailwindcss/vite, typescript 7, 
   shell's decision.
 - Toasts are available to shell-driven flows as `window.tuldmiToast.show({ level, title, message,
   action })`, and every `tuldmi://notice` becomes a toast.
-- Audio playback uses `convertFileSrc(audio.path)`, so the asset protocol must be enabled and
-  scoped to the data directory.
+- Local playback requests `playback_audio` only when the user plays a clip. The player revokes
+  its blob URL on completion, replacement, deletion, stop or unmount.
+- Local history loads in cursor pages of 100. Only one page request runs at a time. A long jump
+  batches updates and checks for cancellation between pages. The store retains a contiguous
+  suffix for copy and selection, so memory use still grows with loaded history. Visible rows
+  and their small overscan window are measured individually, including expanded music clips.

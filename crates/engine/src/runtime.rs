@@ -60,6 +60,8 @@ impl Shared {
                 error: None,
             })
             .to_vec();
+        let mut remote_auth = crate::transcribe::remote::RemoteAuth::for_queue(&store);
+        remote_auth.select_config(settings.remote_transcription.as_ref());
         Ok(Self {
             store,
             sink,
@@ -80,7 +82,7 @@ impl Shared {
             }),
             config,
             queue_meter: Mutex::new(Default::default()),
-            remote_auth: Arc::new(Mutex::new(Default::default())),
+            remote_auth: Arc::new(Mutex::new(remote_auth)),
             quit: AtomicBool::new(false),
             cancel_asr: Arc::new(AtomicBool::new(false)),
             backfill_requested: AtomicBool::new(false),
@@ -213,49 +215,18 @@ pub(super) fn unlink(path: &Path) -> Result<()> {
         Err(e) => Err(e.into()),
     }
 }
-/// Repair the filesystem/SQLite rename boundary after an interrupted finalization.
-pub(super) fn recover_audio_names(store: &Store) -> Result<()> {
-    let mut db: Option<rusqlite::Connection> = None;
-    for event in store.list_events(None, u32::MAX)? {
-        if let Some(audio) = event.audio {
-            let old = Path::new(&audio.path);
-            let Some(parent) = old.parent() else {
-                continue;
-            };
-            let final_path = parent.join(format!("{}.ogg", event.id));
-            if old == final_path {
-                continue;
-            }
-            if old.is_file() && !final_path.exists() {
-                std::fs::rename(old, &final_path)?;
-            }
-            if final_path.is_file() {
-                let connection = match &mut db {
-                    Some(connection) => connection,
-                    slot @ None => slot.insert(rusqlite::Connection::open(
-                        store.data_dir().join("tuldmi.db"),
-                    )?),
-                };
-                let relative = final_path
-                    .strip_prefix(store.data_dir())
-                    .map_err(|_| Error::Other("invalid audio path".into()))?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                connection.execute(
-                    "UPDATE audio_assets SET rel_path = ?1 WHERE id = ?2",
-                    rusqlite::params![relative, audio.asset_id.to_string()],
-                )?;
-            }
-        }
-    }
-    Ok(())
-}
 fn enabled(settings: &Settings, source: Source) -> bool {
     if source == Source::Mic {
         settings.mic_enabled
     } else {
         settings.system_enabled
     }
+}
+fn settings_changed(current: &Settings, used: &Settings) -> bool {
+    current.model_id != used.model_id
+        || current.remote_transcription != used.remote_transcription
+        || current.language != used.language
+        || current.music_rejection != used.music_rejection
 }
 fn selected(settings: &Settings, source: Source) -> Option<&str> {
     if source == Source::Mic {
@@ -941,10 +912,15 @@ fn persist_segment(
         .join("audio")
         .join(date.format("%Y/%m/%d").to_string());
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.ogg", Uuid::now_v7()));
-    let encoded = crate::encode::write_ogg_opus(&path, samples)?;
+    // Allocate the final ID first. The relative name is authenticated and never changes.
+    let id = Uuid::now_v7();
+    let path = dir.join(format!("{id}.ogg"));
+    let mut ogg = Vec::new();
+    crate::encode::encode_ogg_opus(&mut ogg, samples)?;
+    let bytes = shared.store.write_audio(&path, ogg)?;
+    let peaks = crate::encode::peaks(samples);
     let _gate = shared.persist_gate.lock();
-    let inserted = shared.store.insert_event(&NewEvent {
+    let inserted = shared.store.insert_event_with_id(id, &NewEvent {
         session_id,
         source,
         started_at,
@@ -952,49 +928,18 @@ fn persist_segment(
         audio: Some(NewAudio {
             path: path.clone(),
             sample_rate: 16_000,
-            duration_ms: encoded.duration_ms,
-            bytes: encoded.bytes as i64,
-            peaks: encoded.peaks,
+            duration_ms: (samples.len() / 16) as i64,
+            bytes: bytes as i64,
+            peaks,
         }),
     });
-    let mut event = match inserted {
+    let event = match inserted {
         Ok(event) => event,
         Err(error) => {
             let _ = shared.discard_audio(&path);
             return Err(error);
         }
     };
-    // Store allocates event IDs internally. Finalize the filename after insertion,
-    // before announcing/waking ASR. Restore the old path if finalization fails.
-    let final_path = dir.join(format!("{}.ogg", event.id));
-    if let Some(audio) = &mut event.audio {
-        let finalized = (|| -> Result<()> {
-            let mut db = rusqlite::Connection::open(shared.store.data_dir().join("tuldmi.db"))?;
-            db.busy_timeout(Duration::from_secs(2))?;
-            let transaction =
-                db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let relative = final_path
-                .strip_prefix(shared.store.data_dir())
-                .map_err(|_| Error::Other("invalid audio path".into()))?
-                .to_string_lossy()
-                .replace('\\', "/");
-            transaction.execute(
-                "UPDATE audio_assets SET rel_path = ?1 WHERE id = ?2",
-                rusqlite::params![relative, audio.asset_id.to_string()],
-            )?;
-            std::fs::rename(&path, &final_path)?;
-            if let Err(error) = transaction.commit() {
-                let _ = std::fs::rename(&final_path, &path);
-                return Err(error.into());
-            }
-            Ok(())
-        })();
-        if finalized.is_ok() {
-            audio.path = final_path.to_string_lossy().into_owned();
-        } else {
-            shared.notice("could not finalize audio filename; original retained");
-        }
-    }
     shared
         .queue_meter
         .lock()
@@ -1136,7 +1081,7 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
             }
             let next = {
                 let _gate = shared.persist_gate.lock();
-                shared.store.next_job()
+                shared.store.next_job_for_backend(settings.remote_transcription.is_some())
             };
             let job = match next {
                 Ok(Some(job)) => job,
@@ -1163,6 +1108,7 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
             set_transcriber(&shared, TranscriberState::Working, Some(&model_id));
             let job_started = Instant::now();
             let mut remote_request = false;
+            let mut stale_settings = false;
             let placement = separation.observe(&job);
             let music_generation = shared.music_generation.load(Ordering::Acquire);
             let result = (|| {
@@ -1170,7 +1116,7 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
                     .audio_path
                     .as_ref()
                     .ok_or_else(|| Error::Transcription("audio is unavailable".into()))?;
-                let samples = crate::encode::read_ogg_opus_16k(path)?;
+                let samples = shared.store.decode_audio(path)?;
                 let provider = provider
                     .as_mut()
                     .ok_or_else(|| Error::Transcription("model is unavailable".into()))?;
@@ -1188,6 +1134,10 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
                         .is_some_and(|s| crate::speakers::music::is_music(&s))
                 {
                     return Ok((None, gated, samples));
+                }
+                if settings_changed(&shared.settings.lock(), &settings) {
+                    stale_settings = true;
+                    return Err(Error::Transcription("transcription settings changed".into()));
                 }
                 remote_request = settings.remote_transcription.is_some();
                 provider
@@ -1212,23 +1162,30 @@ pub(super) fn transcription(shared: Arc<Shared>, waking: Receiver<()>) {
             if shared.cancel_asr.load(Ordering::Acquire) {
                 break;
             }
+            if remote_request && result.is_err()
+                && matches!(shared.store.upload_allowed(&job), Ok(false))
+            {
+                // Deletion is not a server outage. Skip the remote backoff
+                // and leave no running job if only the audio was removed.
+                let _ = shared.store.fail_job(job.event_id, "audio is unavailable", false);
+                let _ = shared.upsert(job.event_id);
+                set_transcriber(&shared, TranscriberState::Idle, Some(&model_id));
+                continue;
+            }
             let mut relabelled = Vec::new();
-            // Music rejection was switched since this event was judged music: don't skip it on
-            // a stale decision; queue it again to be judged (or transcribed) under the new setting.
-            let result = match result {
-                Ok((None, _, _))
-                    if shared.music_generation.load(Ordering::Acquire) != music_generation
-                        || !shared.settings.lock().music_rejection =>
-                {
-                    if shared.store.requeue_job(job.event_id).is_err() {
-                        shared.notice("could not queue a recording again after a settings change");
-                    }
-                    let _ = shared.upsert(job.event_id);
-                    set_transcriber(&shared, TranscriberState::Idle, Some(&model_id));
-                    continue;
+            if stale_settings
+                || settings_changed(&shared.settings.lock(), &settings)
+                || (matches!(result, Ok((None, _, _)))
+                    && (shared.music_generation.load(Ordering::Acquire) != music_generation
+                        || !shared.settings.lock().music_rejection))
+            {
+                if shared.store.requeue_job(job.event_id).is_err() {
+                    shared.notice("could not queue a recording again after a settings change");
                 }
-                other => other,
-            };
+                let _ = shared.upsert(job.event_id);
+                set_transcriber(&shared, TranscriberState::Idle, Some(&model_id));
+                continue;
+            }
             match result {
                 Ok((heard, gated, samples)) => {
                     retry_delay = 1;

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { navigate, parseHash } from "../lib/router";
 
 interface UiState {
   selectedId: string | null;
@@ -7,6 +8,8 @@ interface UiState {
   flashId: string | null;
   /** Bumped to ask the timeline to scroll the selected event into view. */
   revealSeq: number;
+  /** Repeat a timeline navigation when the URL already names the target. */
+  routeRetrySeq: number;
   paletteOpen: boolean;
   shortcutsOpen: boolean;
   /** Timeline range from the anchor event to `rangeTo` (inclusive). */
@@ -17,7 +20,8 @@ interface UiState {
 interface UiApi extends UiState {
   select(id: string | null, opts?: { reveal?: boolean }): void;
   toggleExpanded(id: string, force?: boolean): void;
-  /** Select, expand, scroll to and flash an event (search jump). */
+  openEvent(id: string): void;
+  /** Select, expand, scroll to and flash an event after loading it. */
   jumpTo(id: string): void;
   setPaletteOpen(v: boolean): void;
   setShortcutsOpen(v: boolean): void;
@@ -34,6 +38,7 @@ export function UiProvider({ children, initial }: { children: ReactNode; initial
     expanded: new Set(),
     flashId: null,
     revealSeq: 0,
+    routeRetrySeq: 0,
     paletteOpen: false,
     shortcutsOpen: false,
     rangeAnchor: null,
@@ -63,6 +68,16 @@ export function UiProvider({ children, initial }: { children: ReactNode; initial
       return { ...s, expanded: next };
     });
   }, []);
+  const openEvent = useCallback((id: string) => {
+    const route = parseHash(window.location.hash);
+    if (route.view === "timeline" && route.eventId === id) {
+      // The prior load may have been interrupted. Repeat the route's normal
+      // load-and-reveal path even when the browser won't fire hashchange.
+      setState((s) => ({ ...s, routeRetrySeq: s.routeRetrySeq + 1 }));
+    } else {
+      navigate(`/timeline/${encodeURIComponent(id)}`);
+    }
+  }, []);
   const jumpTo = useCallback((id: string) => {
     setState((s) => {
       const next = new Set(s.expanded);
@@ -75,8 +90,8 @@ export function UiProvider({ children, initial }: { children: ReactNode; initial
   const setShortcutsOpen = useCallback((v: boolean) => setState((s) => ({ ...s, shortcutsOpen: v })), []);
 
   const api = useMemo(
-    () => ({ ...state, select, toggleExpanded, jumpTo, setPaletteOpen, setShortcutsOpen, selectRange, clearRange }),
-    [state, select, toggleExpanded, jumpTo, setPaletteOpen, setShortcutsOpen, selectRange, clearRange],
+    () => ({ ...state, select, toggleExpanded, openEvent, jumpTo, setPaletteOpen, setShortcutsOpen, selectRange, clearRange }),
+    [state, select, toggleExpanded, openEvent, jumpTo, setPaletteOpen, setShortcutsOpen, selectRange, clearRange],
   );
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { DeviceInfo, Retention, Settings } from "../../lib/ipc/types";
 import { errorMessage } from "../../lib/ipc/backend";
 import { navigate } from "../../lib/router";
-import { isMac, trayWord } from "../../lib/platform";
+import { isLinux, isMac, trayWord } from "../../lib/platform";
 import { transition, useReducedMotion } from "../../lib/motion";
 import { useBackend, useModels, useSettings, useStatus } from "../../state/hooks";
 import { Titlebar } from "../../components/shell/Titlebar";
@@ -16,6 +16,7 @@ import { useToast } from "../../components/ui/Toast";
 import { SourceCard } from "../shared/SourceCard";
 import { ModelList } from "../shared/ModelList";
 import { MonitoringNote } from "../shared/MonitoringNote";
+import { useAudioRetention } from "../shared/useAudioRetention";
 import { consentPatch, isAcknowledged } from "./consent";
 
 const STEPS = ["Welcome", "What's captured", "Privacy & storage", "Consent", "Devices", "Transcription", "Ready"] as const;
@@ -122,7 +123,7 @@ export function Onboarding({ step: initialStep }: { step: number }) {
               >
                 {step === 0 && <Welcome />}
                 {step === 1 && <Captured />}
-                {step === 2 && <PrivacyStep retention={settings.retention} onRetention={(r) => void save({ retention: r })} />}
+                {step === 2 && <PrivacyStep />}
                 {step === 3 && <Consent ack={ack} onAck={(v) => void save(consentPatch(v))} />}
                 {step === 4 && <Devices settings={settings} onChange={(p) => void save(p)} />}
                 {step === 5 && <ModelStep onSkip={() => go(6)} />}
@@ -183,7 +184,7 @@ function Welcome() {
       </StepTitle>
       <ul className="space-y-3">
         <Feature icon={<Lock size={15} />} title="Private by design">Everything is recorded, transcribed and stored on this computer.</Feature>
-        <Feature icon={<Pause size={15} />} title="Always in your control">Pause instantly from the {trayWord()} or a global shortcut. Recording state is always visible.</Feature>
+        <Feature icon={<Pause size={15} />} title="Always in your control">{isLinux() ? "Check recording status and pause any time at the bottom of the window." : `Pause instantly from the ${trayWord()} or a global shortcut. Recording state is always visible.`}</Feature>
         <Feature icon={<ShieldCheck size={15} />} title="Honest about what it does">Only speech is kept. Your mic is Me; everything you hear is Remote. No guessing who said what.</Feature>
       </ul>
     </>
@@ -244,8 +245,9 @@ const RETENTION_OPTIONS: { value: Retention; label: string; hint: string }[] = [
   { value: "forever", label: "Indefinitely", hint: "Until you delete" },
 ];
 
-function PrivacyStep({ retention, onRetention }: { retention: Retention; onRetention: (r: Retention) => void }) {
+function PrivacyStep() {
   const backend = useBackend();
+  const { retention, saving, choose } = useAudioRetention();
   const [dir, setDir] = useState<string | null>(null);
   useEffect(() => {
     backend.storageStats().then((s) => setDir(s.dataDir), () => setDir(null));
@@ -253,9 +255,8 @@ function PrivacyStep({ retention, onRetention }: { retention: Retention; onReten
   return (
     <>
       <StepTitle title="Local by default. Your choice.">
-        Audio, transcripts and the search index stay in tuldMi's data folder. Local transcription needs no account and sends
-        no audio to a service. Model downloads use the network; optional server or OpenAI uploads require enabling them
-        in Settings and include queued and future speech. There is no telemetry.
+        Local transcription needs no account and keeps recordings on this computer. Model downloads use the network.
+        Optional uploads send queued and future speech to your selected service. The shared library also stores audio and transcripts on your server. There is no telemetry.
       </StepTitle>
       {dir && (
         <div className="-mt-2 mb-7 flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-2.5">
@@ -278,7 +279,8 @@ function PrivacyStep({ retention, onRetention }: { retention: Retention; onReten
               type="button"
               role="radio"
               aria-checked={on}
-              onClick={() => onRetention(o.value)}
+              disabled={saving}
+              onClick={() => void choose(o.value)}
               className={`rounded-lg border px-3 py-2.5 text-left transition-colors duration-[140ms] ${on ? "border-accent bg-accent-soft/60 shadow-[0_0_0_1px_var(--tm-accent)]" : "border-line bg-surface hover:border-line-strong"}`}
             >
               <span className="block text-base font-semibold text-text">{o.label}</span>
@@ -287,7 +289,7 @@ function PrivacyStep({ retention, onRetention }: { retention: Retention; onReten
           );
         })}
       </div>
-      <p className="mt-3 text-sm text-muted">Transcripts are always kept until you delete them. You can change this any time in Settings → Retention.</p>
+      <p className="mt-3 text-sm text-muted">This applies to existing and future local audio. Changing retention cannot restore deleted recordings. Local transcripts stay until you delete them.</p>
     </>
   );
 }
@@ -372,7 +374,7 @@ function ModelStep({ onSkip }: { onSkip: () => void }) {
   return (
     <>
       <StepTitle title="Choose a transcription model">
-        Models turn speech into text on this computer. Pick one to download now — it happens once, and only when you press Download.
+        {isLinux() ? "Transcription runs locally using Vulkan on compatible GPUs or your CPU." : "Models turn speech into text on this computer."} Pick one to download now — it happens once, and only when you press Download.
       </StepTitle>
       <ModelList compact />
       <div className="mt-5 flex items-center justify-between gap-4 rounded-xl border border-line-soft bg-sunken px-4 py-3">
@@ -397,20 +399,22 @@ function Ready({ settings }: { settings: Settings }) {
   return (
     <>
       <StepTitle eyebrow="All set" title="tuldMi is ready to listen">
-        It lives in your {isMac() ? "menu bar" : "system tray"}. Closing the window keeps it listening; the {trayWord()} icon always shows whether it's recording.
+        {isLinux()
+          ? "Minimize tuldMi to keep recording. Closing the window stops recording and quits the app."
+          : `It lives in your ${isMac() ? "menu bar" : "system tray"}. Closing the window keeps it listening. The ${trayWord()} icon always shows whether it's recording.`}
       </StepTitle>
       <div className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-accent-line bg-accent-soft px-5 py-4">
         <div>
-          <div className="text-base font-semibold text-text">Pause instantly, from anywhere</div>
+          <div className="text-base font-semibold text-text">{isLinux() ? "Pause while tuldMi has focus" : "Pause instantly, from anywhere"}</div>
           <div className="text-sm text-muted">Press it again to resume. Change it in Settings → Shortcuts.</div>
         </div>
         <Keys combo={settings.pauseShortcut} />
       </div>
       <dl className="divide-y divide-line-soft rounded-xl border border-line bg-surface text-base">
         <Summary k="Capturing" v={sources} />
-        <Summary k="Transcription" v={model ? model.name : "No model yet — speech waits in the queue"} />
-        <Summary k="Audio kept" v={`${ret.label}${ret.value === "days30" ? "" : ""} · transcripts kept until you delete them`} />
-        <Summary k="Stored at" v="This computer only" />
+        <Summary k="Transcription" v={settings.remoteTranscription?.model ?? model?.name ?? "No model yet — speech waits in the queue"} />
+        <Summary k="Local audio" v={`${ret.label} · local transcripts kept until you delete them`} />
+        <Summary k="Uploads" v={settings.remoteTranscription?.libraryDevice ? "Server transcription and shared library" : settings.remoteTranscription ? "Server transcription" : "Off"} />
       </dl>
     </>
   );

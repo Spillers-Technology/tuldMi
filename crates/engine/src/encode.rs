@@ -30,6 +30,38 @@ pub struct EncodedAudio {
 
 /// Encode 16 kHz mono f32 samples (-1..=1; out-of-range values are clamped) to `path`.
 pub fn write_ogg_opus(path: &Path, samples_16k: &[f32]) -> Result<EncodedAudio> {
+    let mut part_name = path.as_os_str().to_os_string();
+    part_name.push(".part");
+    let part_path = std::path::PathBuf::from(part_name);
+    // Do not truncate a temporary file belonging to another concurrent writer.
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part_path)?;
+    let result = (|| -> Result<u64> {
+        let mut output = BufWriter::new(file);
+        encode_ogg_opus(&mut output, samples_16k)?;
+        output.flush()?;
+        output.get_ref().sync_all()?;
+        let bytes = output.get_ref().metadata()?.len();
+        // Close the handle before renaming, including on Windows.
+        drop(output);
+        std::fs::rename(&part_path, path)?;
+        Ok(bytes)
+    })();
+    if result.is_err() {
+        // Best effort cleanup; preserve the original codec or I/O error.
+        let _ = std::fs::remove_file(&part_path);
+    }
+    Ok(EncodedAudio {
+        bytes: result?,
+        duration_ms: (samples_16k.len() / 16) as i64,
+        peaks: peaks(samples_16k),
+    })
+}
+
+/// Write directly to a sink, including in-memory buffers for encrypted stores.
+pub fn encode_ogg_opus(output: impl Write, samples_16k: &[f32]) -> Result<()> {
     let mut encoder = Encoder::new(16_000, Channels::Mono, Application::Voip).map_err(codec)?;
     encoder
         .set_bitrate(Bitrate::Bits(OPUS_BITRATE))
@@ -63,69 +95,55 @@ pub fn write_ogg_opus(path: &Path, samples_16k: &[f32]) -> Result<EncodedAudio> 
     tags.extend_from_slice(b"tuldMi");
     tags.extend_from_slice(&0u32.to_le_bytes());
 
-    let mut part_name = path.as_os_str().to_os_string();
-    part_name.push(".part");
-    let part_path = std::path::PathBuf::from(part_name);
-    // Do not truncate a temporary file belonging to another concurrent writer.
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part_path)?;
-    let result = (|| -> Result<u64> {
-        let mut writer = PacketWriter::new(BufWriter::new(file));
-        let serial = uuid::Uuid::new_v4().as_u128() as u32;
-        writer.write_packet(head, serial, PacketWriteEndInfo::EndPage, 0)?;
-        writer.write_packet(tags, serial, PacketWriteEndInfo::EndPage, 0)?;
-        let mut pcm = [0.0f32; OPUS_FRAME_SAMPLES];
-        let mut packet = [0u8; 1275];
-        for index in 0..frames {
-            pcm.fill(0.0);
-            let start = usize::try_from(index * OPUS_FRAME_SAMPLES as u64).map_err(codec)?;
-            if let Some(tail) = samples_16k.get(start..) {
-                for (dst, &src) in pcm.iter_mut().zip(tail) {
-                    *dst = clean_sample(src);
-                }
+    let mut writer = PacketWriter::new(output);
+    let serial = uuid::Uuid::new_v4().as_u128() as u32;
+    writer.write_packet(head, serial, PacketWriteEndInfo::EndPage, 0)?;
+    writer.write_packet(tags, serial, PacketWriteEndInfo::EndPage, 0)?;
+    let mut pcm = [0.0f32; OPUS_FRAME_SAMPLES];
+    let mut packet = [0u8; 1275];
+    for index in 0..frames {
+        pcm.fill(0.0);
+        let start = usize::try_from(index * OPUS_FRAME_SAMPLES as u64).map_err(codec)?;
+        if let Some(tail) = samples_16k.get(start..) {
+            for (dst, &src) in pcm.iter_mut().zip(tail) {
+                *dst = clean_sample(src);
             }
-            let len = encoder.encode_float(&pcm, &mut packet).map_err(codec)?;
-            let last = index + 1 == frames;
-            let end = if last {
-                PacketWriteEndInfo::EndStream
-            } else if (index + 1).is_multiple_of(50) {
-                PacketWriteEndInfo::EndPage
-            } else {
-                PacketWriteEndInfo::NormalPacket
-            };
-            let granule = if last {
-                final_granule
-            } else {
-                (index + 1) * OPUS_FRAME_SAMPLES as u64 * 3
-            };
-            writer.write_packet(packet[..len].to_vec(), serial, end, granule)?;
         }
-        let mut output = writer.into_inner();
-        output.flush()?;
-        output.get_ref().sync_all()?;
-        let bytes = output.get_ref().metadata()?.len();
-        // Close the handle before renaming, including on Windows.
-        drop(output);
-        std::fs::rename(&part_path, path)?;
-        Ok(bytes)
-    })();
-    if result.is_err() {
-        // Best effort cleanup; preserve the original codec or I/O error.
-        let _ = std::fs::remove_file(&part_path);
+        let len = encoder.encode_float(&pcm, &mut packet).map_err(codec)?;
+        let last = index + 1 == frames;
+        let end = if last {
+            PacketWriteEndInfo::EndStream
+        } else if (index + 1).is_multiple_of(50) {
+            PacketWriteEndInfo::EndPage
+        } else {
+            PacketWriteEndInfo::NormalPacket
+        };
+        let granule = if last {
+            final_granule
+        } else {
+            (index + 1) * OPUS_FRAME_SAMPLES as u64 * 3
+        };
+        writer.write_packet(packet[..len].to_vec(), serial, end, granule)?;
     }
-    Ok(EncodedAudio {
-        bytes: result?,
-        duration_ms: (original_len / 16) as i64,
-        peaks: peaks(samples_16k),
-    })
+    Ok(())
 }
 
 /// Decode an Ogg Opus file written by `write_ogg_opus` back to 16 kHz mono f32, with
 /// pre-skip removed and the end trimmed to the original length (from the final granule).
 pub fn read_ogg_opus_16k(path: &Path) -> Result<Vec<f32>> {
-    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    decode_ogg_opus(BufReader::new(File::open(path)?))
+}
+
+/// Decode from memory without creating a plaintext temporary file.
+pub fn decode_ogg_opus(input: impl std::io::Read + std::io::Seek) -> Result<Vec<f32>> {
+    decode_ogg_opus_bounded(input, usize::MAX)
+}
+
+pub(crate) fn decode_ogg_opus_bounded(
+    input: impl std::io::Read + std::io::Seek,
+    max_samples: usize,
+) -> Result<Vec<f32>> {
+    let mut reader = PacketReader::new(input);
     let head = reader
         .read_packet()
         .map_err(ogg_error)?
@@ -177,6 +195,9 @@ pub fn read_ogg_opus_16k(path: &Path) -> Result<Vec<f32>> {
             .ok_or_else(|| codec("decoded length overflow"))?;
         let skip = skip_left.min(n);
         skip_left -= skip;
+        if n - skip > max_samples.saturating_sub(decoded.len()) {
+            return Err(codec("Opus clip exceeds the sample limit"));
+        }
         decoded.try_reserve(n - skip).map_err(codec)?;
         decoded.extend_from_slice(&pcm[skip..n]);
         if packet.last_in_page() {
@@ -277,6 +298,9 @@ mod tests {
             let input: Vec<f32> = (0..len)
                 .map(|index| (index as f32 * 0.2).sin() * 0.5)
                 .collect();
+            let mut memory = Vec::new();
+            encode_ogg_opus(&mut memory, &input)?;
+            assert_eq!(decode_ogg_opus(std::io::Cursor::new(memory))?.len(), len);
             write_ogg_opus(&path, &input)?;
             let decoded = read_ogg_opus_16k(&path)?;
             assert_eq!(decoded.len(), len);

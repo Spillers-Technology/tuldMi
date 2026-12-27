@@ -22,4 +22,3 @@ hound = "3"
 uuid.workspace = true
 tempfile = "3"
 parking_lot = "0.12"
-rusqlite = { version = "0.41", features = ["bundled"] }

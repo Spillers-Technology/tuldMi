@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import type { Backend } from "../lib/ipc/backend";
 import type { SearchHit, SearchQuery, Settings } from "../lib/ipc/types";
@@ -43,7 +43,7 @@ export function useTimeline() {
   return {
     ...state,
     loadOlder: useCallback(() => store.loadOlder(), [store]),
-    ensureLoaded: useCallback((id: string) => store.ensureLoaded(id), [store]),
+    ensureLoaded: useCallback((id: string, signal?: AbortSignal) => store.ensureLoaded(id, signal), [store]),
   };
 }
 
@@ -83,8 +83,11 @@ export function useSearch(query: SearchQuery, enabled = true) {
     forKey: null,
   });
 
+  // Native search isn't abortable. Keep one request in flight and let superseded
+  // requests waiting behind it exit without issuing an IPC command.
+  const running = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || key !== debouncedKey) return;
     const q: SearchQuery = JSON.parse(debouncedKey);
     if (!q.text.trim()) {
       setState({ hits: [], loading: false, error: null, forKey: debouncedKey });
@@ -92,14 +95,21 @@ export function useSearch(query: SearchQuery, enabled = true) {
     }
     let cancelled = false;
     setState((s) => ({ ...s, loading: true }));
-    backend
-      .search(q)
-      .then((hits) => !cancelled && setState({ hits, loading: false, error: null, forKey: debouncedKey }))
-      .catch((e) => !cancelled && setState({ hits: [], loading: false, error: errorMessage(e), forKey: debouncedKey }));
+    const search = async () => {
+      if (running.current) await running.current;
+      if (cancelled) return;
+      try {
+        const hits = await backend.search(q);
+        if (!cancelled) setState({ hits, loading: false, error: null, forKey: key });
+      } catch (e) {
+        if (!cancelled) setState({ hits: [], loading: false, error: errorMessage(e), forKey: key });
+      }
+    };
+    running.current = search();
     return () => {
       cancelled = true;
     };
-  }, [backend, debouncedKey, enabled]);
+  }, [backend, key, debouncedKey, enabled]);
 
   return { ...state, pending: key !== debouncedKey || state.loading, settled: state.forKey === key };
 }

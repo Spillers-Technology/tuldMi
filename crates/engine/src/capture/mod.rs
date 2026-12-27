@@ -5,8 +5,8 @@
 //! - `cpal_provider::CpalProvider` — Windows WASAPI via cpal: microphone input streams, and
 //!   system audio by opening an *input* stream on a render (output) device, which cpal maps to
 //!   WASAPI loopback. On macOS the microphone also goes through cpal (Core Audio) and system
-//!   audio through `macos_tap` (a Core Audio process tap). Linux (PipeWire monitor sources) is
-//!   a future provider behind the same trait.
+//!   audio through `macos_tap` (a Core Audio process tap).
+//! - `pulse::PulseProvider` — Linux PulseAudio or PipeWire-Pulse microphone and sink monitors.
 //! - `fake::FakeProvider` — deterministic, device-free provider for tests: plays given sample
 //!   buffers in real time (or as fast as possible) then idles with silence.
 //!
@@ -16,10 +16,21 @@
 //! surfaces a notice. Resampling, VAD and encoding happen on engine threads, never in the
 //! callback.
 
+#[cfg(not(target_os = "linux"))]
 pub mod cpal_provider;
+#[cfg(target_os = "linux")]
+pub mod cpal_provider {
+    pub use super::pulse::PulseProvider as CpalProvider;
+}
 pub mod fake;
 #[cfg(target_os = "macos")]
 pub mod macos_tap;
+#[cfg(target_os = "linux")]
+mod pulse;
+#[cfg(feature = "whisper")]
+pub mod visit;
+#[cfg(feature = "whisper")]
+pub mod dual_visit;
 
 use std::time::Instant;
 

@@ -4,7 +4,7 @@ import { AlertCircle, AudioLines, Clock3, Copy, FileClock, Music, Pause, Play, R
 import { memo } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { SpeechEvent } from "../../lib/ipc/types";
-import { MUSIC_NOTE } from "../../lib/ipc/types";
+import { isMusic } from "./timelineRows";
 import { clock, clockSeconds, eventText, humanDuration, isSeparated, mediaTime, sourceLabel, speakerRuns } from "../../lib/time";
 import type { SpeakerRun } from "../../lib/time";
 import { SpeakerName } from "./SpeakerName";
@@ -335,11 +335,6 @@ function EventDetail({ ev, avail, order }: { ev: SpeechEvent; avail: ReturnType<
       </div>
     </div>
   );
-}
-
-/** Judged music by the sound classifier: kept collapsed, not transcribed. */
-export function isMusic(ev: SpeechEvent): boolean {
-  return ev.status === "empty" && ev.error === MUSIC_NOTE;
 }
 
 /** Under Delete after transcription, music audio (and with it Transcribe anyway) has a deadline:

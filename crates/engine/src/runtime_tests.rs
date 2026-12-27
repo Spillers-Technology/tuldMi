@@ -23,6 +23,27 @@ fn engine(dir: &Path, provider: Arc<dyn AudioCaptureProvider>) -> Result<Engine>
     )
 }
 #[test]
+fn transcription_settings_snapshot_detects_remote_opt_out_and_preprocess_changes() {
+    let original = Settings::default();
+    let mut changed = original.clone();
+    changed.remote_transcription = Some(crate::types::RemoteTranscription {
+        endpoint: "https://transcribe.example/v1/audio/transcriptions".into(),
+        model: "base.en".into(),
+        issuer: "https://auth.example/application/o/tuldmi/".into(),
+        client_id: "desktop".into(),
+        library_device: None,
+        authentication: crate::types::RemoteAuthentication::Authentik,
+    });
+    assert!(super::settings_changed(&changed, &original));
+    changed = original.clone();
+    changed.language = "fr".into();
+    assert!(super::settings_changed(&changed, &original));
+    changed = original.clone();
+    changed.music_rejection = !original.music_rejection;
+    assert!(super::settings_changed(&changed, &original));
+    assert!(!super::settings_changed(&original, &original));
+}
+#[test]
 fn missing_model_preserves_job_attempts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let engine = engine(dir.path(), Arc::new(FakeProvider::new()))?;
@@ -138,40 +159,6 @@ fn filenames_match_event_ids_and_retention_preserves_failed_audio() -> Result<()
     engine.shutdown();
     Ok(())
 }
-#[test]
-fn interrupted_filename_finalization_is_recovered() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let store = Store::open(dir.path())?;
-    let session = store.start_session(100)?;
-    let old = dir.path().join("audio/old.ogg");
-    std::fs::create_dir_all(dir.path().join("audio"))?;
-    std::fs::write(&old, b"OggS")?;
-    let event = store.insert_event(&NewEvent {
-        session_id: session.id,
-        source: Source::Mic,
-        started_at: 100,
-        ended_at: 200,
-        audio: Some(NewAudio {
-            path: old.clone(),
-            sample_rate: 16000,
-            duration_ms: 100,
-            bytes: 4,
-            peaks: vec![],
-        }),
-    })?;
-    let final_path = old.with_file_name(format!("{}.ogg", event.id));
-    std::fs::rename(&old, &final_path)?;
-    recover_audio_names(&store)?;
-    assert!(
-        store
-            .get_event(event.id)?
-            .and_then(|e| e.audio)
-            .is_some_and(|a| Path::new(&a.path) == final_path)
-    );
-    assert!(store.orphan_audio_files()?.is_empty());
-    Ok(())
-}
-
 #[cfg(feature = "whisper")]
 #[test]
 #[ignore = "needs TULDMI_TEST_MODEL"]

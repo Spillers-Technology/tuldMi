@@ -1,5 +1,5 @@
-//! Main-window behaviour: closing hides to the tray (capture continues), and the first time it
-//! happens while recording, the user is told so plainly and offered to pause.
+//! Linux closes normally so the last window ends capture. On platforms with a tray,
+//! closing hides the window and offers to pause the first time while recording.
 
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -36,7 +36,7 @@ fn shortcut_label(accelerator: &str) -> String {
 }
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
-    if window.label() != "main" {
+    if cfg!(target_os = "linux") || window.label() != "main" {
         return;
     }
     let WindowEvent::CloseRequested { api, .. } = event else { return };

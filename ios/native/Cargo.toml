@@ -1,0 +1,17 @@
+[package]
+name = "tuldmi-ios"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+tuldmi-engine = { path = "../../crates/engine" }
+tuldmi-phone-link = { path = "../../crates/phone-link" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+zeroize = "1"

@@ -126,6 +126,7 @@ export class AppStore {
 
   async start() {
     const b = this.backend;
+    const epoch = ++this.epoch;
     // A fresh start (also after stop(), as React's strict mode does) re-reads the timeline from
     // scratch: anything kept from before may have missed updates while unsubscribed.
     this.resetTimeline();
@@ -140,10 +141,11 @@ export class AppStore {
     this.summaryTimer = setInterval(() => this.levels.refreshSummary(), 500);
     try {
       const [status, settings] = await Promise.all([b.getStatus(), b.getSettings()]);
+      if (epoch !== this.epoch) return;
       this.status.set(status);
       this.settings.set(settings);
     } catch (e) {
-      this.bootError.set(errorMessage(e));
+      if (epoch === this.epoch) this.bootError.set(errorMessage(e));
       return;
     }
     void this.refreshModels();
@@ -161,6 +163,7 @@ export class AppStore {
 
   /** Bumped by stop(): a page answered for an earlier start is dropped, not merged. */
   private epoch = 0;
+  private navigation = 0;
   /** The first page while it's being fetched: navigation waits for it, so it never races it. */
   private initial: Promise<void> | null = null;
   /** The oldest event of the pages loaded so far: where the next page starts. Kept apart from
@@ -201,6 +204,7 @@ export class AppStore {
   }
 
   loadInitial(): Promise<void> {
+    if (this.initial) return this.initial;
     const run = this.fetchInitial();
     this.initial = run;
     void run.finally(() => {
@@ -219,6 +223,7 @@ export class AppStore {
       this.timeline.update((t) => ({
         ...t,
         events: this.release(this.merge(t.events, page)),
+        hasMore: this.more,
         loading: false,
       }));
     } catch (e) {
@@ -233,14 +238,23 @@ export class AppStore {
   /** A page merged in, minus anything deleted while it was on its way. Versions already in the
    *  list came from later notifications than the page, so they win. */
   private merge(events: SpeechEvent[], page: SpeechEvent[]): SpeechEvent[] {
-    const have = new Set(events.map((e) => e.id));
-    return mergeEvents(events, page.filter((e) => !this.deleted.has(e.id) && !have.has(e.id)));
+    // Even a strictly earlier page can contain a stale copy of an id whose
+    // timestamp moved. Index the smaller incoming batch, then keep loaded versions.
+    const incoming = new Map<string, SpeechEvent>();
+    for (const ev of page) {
+      if (!this.deleted.has(ev.id) && !incoming.has(ev.id)) incoming.set(ev.id, ev);
+    }
+    if (!incoming.size) return events;
+    for (const ev of events) incoming.delete(ev.id);
+    if (!incoming.size) return events;
+    const older = [...incoming.values()];
+    if (!events.length || compareEvents(older[0], events[0]) < 0) return older.reverse().concat(events);
+    return mergeEvents(events, older);
   }
 
-  private paged(page: SpeechEvent[]) {
+  private paged(page: SpeechEvent[], more = page.length >= PAGE) {
     if (page.length > 0) this.boundary = page[page.length - 1];
-    this.more = page.length >= PAGE;
-    this.timeline.update((t) => ({ ...t, hasMore: this.more }));
+    this.more = more;
   }
 
   private takeHeld(due: (ev: SpeechEvent) => boolean): SpeechEvent[] {
@@ -263,7 +277,7 @@ export class AppStore {
   }
 
   /** Load the next page of history. Concurrent calls share the one in flight. */
-  loadOlder(): Promise<void> {
+  loadOlder(target?: SpeechEvent, cancelled?: () => boolean): Promise<void> {
     if (this.older) return this.older;
     const oldest = this.boundary;
     // No first page yet (it failed): scrolling up retries it.
@@ -272,14 +286,29 @@ export class AppStore {
     const epoch = this.epoch;
     let run!: Promise<void>;
     run = (async () => {
-      this.timeline.update((t) => ({ ...t, loading: true }));
+      this.timeline.update((t) => ({ ...t, loading: true, error: null }));
       try {
-        const page = await this.backend.listEvents({ before: oldest.startedAt, beforeId: oldest.id }, PAGE);
-        if (epoch !== this.epoch) return;
-        this.paged(page);
+        // One cursor read at a time, cancellable between pages. During long jumps
+        // double the loaded suffix at each publication. Even if we scan the entire
+        // snapshot to regroup it, the total work stays linear in the history read.
+        const batchLimit = Math.max(PAGE * 8, this.timeline.get().events.length);
+        const batch: SpeechEvent[] = [];
+        let cursor = oldest;
+        let more = true;
+        do {
+          const page = await this.backend.listEvents({ before: cursor.startedAt, beforeId: cursor.id }, PAGE);
+          if (epoch !== this.epoch) return;
+          const next = page.at(-1);
+          if (next && compareEvents(next, cursor) >= 0) throw new Error("History cursor did not advance");
+          batch.push(...page);
+          more = page.length >= PAGE;
+          if (next) cursor = next;
+        } while (more && target && compareEvents(cursor, target) > 0 && !cancelled?.() && batch.length < batchLimit);
+        this.paged(batch, more);
         this.timeline.update((cur) => ({
           ...cur,
-          events: this.release(this.merge(cur.events, page)),
+          events: this.release(this.merge(cur.events, batch)),
+          hasMore: this.more,
           loading: false,
         }));
       } catch (e) {
@@ -296,23 +325,36 @@ export class AppStore {
 
   /** Ensure an event (e.g. a search hit) is loaded, paging back until it is. Null if it doesn't
    *  exist or its history couldn't be loaded. */
-  async ensureLoaded(id: string): Promise<SpeechEvent | null> {
+  async ensureLoaded(id: string, signal?: AbortSignal): Promise<SpeechEvent | null> {
+    if (signal?.aborted) return null;
+    const epoch = this.epoch;
+    const request = ++this.navigation;
+    const cancelled = () => epoch !== this.epoch || request !== this.navigation || !!signal?.aborted;
     if (this.initial) await this.initial;
+    if (cancelled()) return null;
     const find = () => this.timeline.get().events.find((e) => e.id === id) ?? null;
     if (find()) return find();
     if (!this.boundary && this.more) {
       // The first page failed (or never ran): try it once more, never show an island.
       await this.loadInitial();
+      if (cancelled()) return null;
       if (find()) return find();
       if (!this.boundary && this.more) return null;
     }
-    const ev = await this.backend.getEvent(id);
-    if (!ev || this.deleted.has(ev.id)) return null;
+    let ev: SpeechEvent | null;
+    try {
+      ev = await this.backend.getEvent(id);
+    } catch (e) {
+      if (!cancelled()) this.timeline.update((t) => ({ ...t, error: errorMessage(e) }));
+      return null;
+    }
+    if (cancelled() || !ev || this.deleted.has(ev.id)) return null;
     // Load everything between the target and what we have, so the timeline stays contiguous
     // (every page, however far back: a range copy must never have a hole in it).
     while (this.more && this.boundary && compareEvents(this.boundary, ev) > 0) {
       const before = this.boundary;
-      await this.loadOlder();
+      await this.loadOlder(ev, cancelled);
+      if (cancelled()) return null;
       if (this.boundary === before) break;
     }
     // Paging (or a notification) brought it in: that copy is at least as new as ours.
@@ -338,11 +380,27 @@ export class AppStore {
       this.held.set(ev.id, ev);
       return;
     }
+    // A corrected timestamp can move a previously held clip into the loaded suffix.
+    this.held.delete(ev.id);
     this.timeline.update((t) => {
-      const isNew = !t.events.some((e) => e.id === ev.id);
+      // Avoid rebuilding a Map and sorting all loaded history for a single notification.
+      const index = t.events.findLastIndex((e) => e.id === ev.id);
+      const isNew = index === -1;
+      const events = t.events.slice();
+      if (!isNew && events[index].startedAt === ev.startedAt) events[index] = ev;
+      else {
+        if (!isNew) events.splice(index, 1);
+        let lo = 0, hi = events.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (compareEvents(events[mid], ev) < 0) lo = mid + 1;
+          else hi = mid;
+        }
+        events.splice(lo, 0, ev);
+      }
       return {
         ...t,
-        events: mergeEvents(t.events, [ev]),
+        events,
         arrivals: isNew ? [...t.arrivals.slice(-200), { id: ev.id, seq: ++this.seq }] : t.arrivals,
       };
     });

@@ -68,21 +68,24 @@ fn past_conversation_gets_separated_speakers() {
         for (n, &(s, e)) in cuts.iter().enumerate() {
             let samples = &audio[s..e.min(audio.len())];
             let path = data.join("audio").join(format!("event-{n}.ogg"));
-            let encoded = tuldmi_engine::encode::write_ogg_opus(&path, samples).unwrap();
+            let mut ogg = Vec::new();
+            tuldmi_engine::encode::encode_ogg_opus(&mut ogg, samples).unwrap();
+            let bytes = store.write_audio(&path, ogg).unwrap();
+            let duration_ms = (samples.len() / 16) as i64;
             let event = store
                 .insert_event(&NewEvent {
                     session_id: session.id,
                     source: Source::System,
                     started_at: t0 + (s / 16) as i64,
                     ended_at: t0 + (e / 16) as i64,
-                    audio: Some(NewAudio { path, sample_rate: 16_000, duration_ms: encoded.duration_ms, bytes: encoded.bytes as i64, peaks: encoded.peaks }),
+                    audio: Some(NewAudio { path, sample_rate: 16_000, duration_ms, bytes: bytes as i64, peaks: tuldmi_engine::encode::peaks(samples) }),
                 })
                 .unwrap();
             // Two segments per event, so a voice change inside an event can show.
-            let mid = encoded.duration_ms / 2;
+            let mid = duration_ms / 2;
             let segments = [
                 NewSegment { start_ms: 0, end_ms: mid, text: format!("first half {n}"), confidence: None, speaker_id: None },
-                NewSegment { start_ms: mid, end_ms: encoded.duration_ms, text: format!("second half {n}"), confidence: None, speaker_id: None },
+                NewSegment { start_ms: mid, end_ms: duration_ms, text: format!("second half {n}"), confidence: None, speaker_id: None },
             ];
             store.save_transcript(event.id, &segments, Some("en"), "test").unwrap();
             events.push(event.id);
@@ -153,11 +156,7 @@ fn past_conversation_gets_separated_speakers() {
     drop(engine);
 
     // No voice data was written anywhere in the database.
-    let db = rusqlite::Connection::open(data.join("tuldmi.db")).unwrap();
-    let stored: i64 = db.query_row("SELECT COUNT(*) FROM speakers WHERE embedding IS NOT NULL", [], |r| r.get(0)).unwrap();
+    let (stored, unseparated) = Store::open_read_only(&data).unwrap().speaker_storage_counts().unwrap();
     assert_eq!(stored, 0, "speakers.embedding must stay NULL");
-    let unseparated: i64 = db
-        .query_row("SELECT COUNT(*) FROM audio_events WHERE speakers_state IS NOT 'done'", [], |r| r.get(0))
-        .unwrap();
     assert_eq!(unseparated, 0);
 }

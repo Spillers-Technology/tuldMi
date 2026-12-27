@@ -112,10 +112,27 @@ export type TimelineRow =
  * and gap rows between conversations on the same day.
  */
 export function buildTimeline(events: SpeechEvent[], gapMs: number = CONVERSATION_GAP_MS): TimelineRow[] {
-  const sorted = [...events].sort(compareEvents);
+  return groupSortedTimeline([...events].sort(compareEvents), gapMs);
+}
+
+/** Group the already chronological store snapshot without copying or sorting it again. */
+export function groupSortedTimeline(sorted: SpeechEvent[], gapMs = CONVERSATION_GAP_MS): TimelineRow[] {
   const rows: TimelineRow[] = [];
+  const visits = new Map<string, Conversation>();
+  for (const event of sorted) {
+    if (!event.phoneVisit) continue;
+    let visit = visits.get(event.sessionId);
+    if (!visit) {
+      visit = { id: event.sessionId, startedAt: event.startedAt, endedAt: event.endedAt,
+        events: [], sources: { mic: 0, system: 0 } };
+      visits.set(event.sessionId, visit);
+    }
+    visit.events.push(event);
+    visit.endedAt = Math.max(visit.endedAt, event.endedAt);
+    visit.sources[event.source] += 1;
+  }
   let current: Conversation | null = null;
-  let currentDay: string | null = null;
+  let nextDay = -Infinity;
 
   const flush = () => {
     if (current) rows.push({ kind: "conversation", key: `c:${current.id}`, conversation: current });
@@ -123,15 +140,23 @@ export function buildTimeline(events: SpeechEvent[], gapMs: number = CONVERSATIO
   };
 
   for (const ev of sorted) {
-    const dk = dayKey(ev.startedAt);
-    if (dk !== currentDay) {
+    const visit = ev.phoneVisit ? visits.get(ev.sessionId) : undefined;
+    if (visit && visit.events[0].id !== ev.id) continue;
+    if (ev.startedAt >= nextDay) {
       flush();
-      rows.push({ kind: "day", key: `d:${dk}`, at: startOfDay(ev.startedAt) });
-      currentDay = dk;
+      const at = startOfDay(ev.startedAt);
+      rows.push({ kind: "day", key: `d:${dayKey(at)}`, at });
+      const tomorrow = new Date(at);
+      nextDay = tomorrow.setHours(24, 0, 0, 0);
     } else if (current && ev.startedAt - (current as Conversation).endedAt >= gapMs) {
       const prevEnd: number = (current as Conversation).endedAt;
       flush();
       rows.push({ kind: "gap", key: `g:${ev.id}`, from: prevEnd, to: ev.startedAt });
+    }
+    if (visit) {
+      flush();
+      rows.push({ kind: "conversation", key: `c:${visit.id}`, conversation: visit });
+      continue;
     }
     if (!current) {
       current = {
@@ -165,8 +190,8 @@ export function eventText(ev: SpeechEvent): string {
     .join(" ");
 }
 
-export function sourceLabel(ev: Pick<SpeechEvent, "source" | "speaker">): string {
-  return ev.speaker?.label ?? (ev.source === "mic" ? "Me" : "Remote");
+export function sourceLabel(ev: Pick<SpeechEvent, "source" | "speaker" | "mixed">): string {
+  return ev.speaker?.label ?? (ev.mixed ? "Conversation" : ev.source === "mic" ? "Me" : "Remote");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,8 +239,8 @@ export function speakerKeys(ev: SpeechEvent): { first: string; last: string } {
 
 /** Everyone heard in a set of events: Me, then remote speakers in order of first appearance. */
 export function participants(events: SpeechEvent[]): string[] {
-  const out: string[] = [];
-  const add = (label: string) => !out.includes(label) && out.push(label);
+  const out = new Set<string>();
+  const add = (label: string) => out.add(label);
   if (events.some((e) => e.source === "mic")) add("Me");
   for (const ev of events) {
     if (ev.source !== "system") continue;
@@ -223,7 +248,7 @@ export function participants(events: SpeechEvent[]): string[] {
     if (!runs.length) add(sourceLabel(ev));
     for (const run of runs) add(run.label);
   }
-  return out;
+  return [...out];
 }
 
 /** Separated speakers of a conversation, numbered by first appearance (for their colours). */

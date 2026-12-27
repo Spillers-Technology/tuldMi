@@ -6,7 +6,7 @@ import { OPENAI_MODELS, TRANSCRIPTION_PRICE_DATE, transcriptionDayCost } from ".
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/controls";
 import { Group } from "./parts";
-import { isMac } from "../../lib/platform";
+import { isLinux, isMac, isWindows } from "../../lib/platform";
 
 const DEFAULT_SERVER: RemoteTranscription = {
   endpoint: "https://tuldmi.spillerstech.us/v1/audio/transcriptions", model: "base.en",
@@ -16,18 +16,34 @@ const DEFAULT_OPENAI: RemoteTranscription = {
   endpoint: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe",
   issuer: "", clientId: "", authentication: "apiKey",
 };
+const SERVER_FIELDS = [
+  ["endpoint", "Transcription URL"], ["model", "Server model"],
+  ["issuer", "Authentik issuer URL"], ["clientId", "OAuth public client ID"],
+] as const;
+
 export function ServerTranscription({ settings, save }: { settings: Settings; save: (patch: Partial<Settings>) => Promise<boolean> }) {
   const backend = useBackend();
   const status = useStatus();
-  const keySupported = backend.kind === "tauri" && !isMac();
-  const [draft, setDraft] = useState(settings.remoteTranscription ?? (isMac() ? DEFAULT_SERVER : DEFAULT_OPENAI));
+  const keySupported = backend.kind === "tauri" && isWindows();
+  const keyUnavailable = isMac()
+    ? "OpenAI API-key uploads require the Windows desktop app in this release. On a Mac, use local Metal processing or your Authentik server."
+    : isLinux()
+      ? "OpenAI API-key uploads require the Windows desktop app. On Linux, use local transcription or your Authentik server."
+      : "OpenAI API-key uploads require the Windows desktop app.";
+  const [draft, setDraft] = useState(settings.remoteTranscription ?? (isWindows() ? DEFAULT_OPENAI : DEFAULT_SERVER));
   const [login, setLogin] = useState<DeviceLogin | null>(null);
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"save" | "request" | null>(null);
+  const busy = pending !== null;
   const [apiKey, setApiKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
   const [speechPercent, setSpeechPercent] = useState(25);
   const cloud = draft.authentication === "apiKey";
+  const saved = settings.remoteTranscription;
+  const savedServer = saved?.authentication === "authentik" ? saved : null;
+  const serverChanged = savedServer && !cloud && (draft.libraryDevice !== savedServer.libraryDevice ||
+    SERVER_FIELDS.some(([key]) => draft[key] !== savedServer[key]));
+  const editingLocked = busy || !!login;
   const tracks = Number(settings.micEnabled) + Number(settings.systemEnabled);
   const estimate = transcriptionDayCost(draft.model, 8, tracks, speechPercent);
   const fullDay = transcriptionDayCost(draft.model, 8, tracks, 100);
@@ -57,15 +73,21 @@ export function ServerTranscription({ settings, save }: { settings: Settings; sa
     timer = setTimeout(() => void poll(), login.interval * 1000);
     return () => { stopped = true; clearTimeout(timer); };
   }, [login, backend]);
-  const action = async (fn: () => Promise<void>) => {
-    setBusy(true); setMessage("");
-    try { await fn(); } catch (e) { setMessage(errorMessage(e)); } finally { setBusy(false); }
+  const action = async (fn: () => Promise<unknown>, kind: "save" | "request" = "request") => {
+    setPending(kind); setMessage("");
+    try { await fn(); } catch (e) { setMessage(errorMessage(e)); } finally { setPending(null); }
   };
   return (
-    <Group title="Offload transcription" footer={cloud ? !keySupported ? "OpenAI API-key uploads require the Windows desktop app in this release. On a Mac, use local Metal processing or your Authentik server." : "The API key is saved in Windows Credential Manager and survives restarts. Transcripts and the durable queue stay local." : "Authentik sign-in stays in memory and refreshes while the app runs. Sign in again after restarting."}>
+    <Group title="Offload transcription" footer={cloud ? !keySupported ? keyUnavailable : "The API key is saved in Windows Credential Manager and survives restarts. Transcripts and the durable queue stay local." : "Authentik sign-in stays in memory and refreshes while the app runs. Sign in again after restarting."}>
       <div className="space-y-4 px-4 py-4">
-        <p className="text-sm text-muted">Active: <strong>{settings.remoteTranscription ? settings.remoteTranscription.authentication === "apiKey" ? "OpenAI" : "Your server" : "Local processing"}</strong>. Enabling uploads sends existing queued recordings and future speech to the selected service.</p>
-        <Select label="Transcription service" value={cloud ? "openai" : "server"} options={[{ value: "openai", label: "OpenAI · API key" }, { value: "server", label: "Your server · Authentik" }]} onChange={(value) => { setDraft(value === "openai" ? DEFAULT_OPENAI : DEFAULT_SERVER); setMessage(""); setLogin(null); }} />
+        <p className="text-sm text-muted" aria-live="polite">
+          {pending === "save" ? "Saving transcription settings…" : <>
+            <strong>{savedServer ? "Your server" : saved ? "OpenAI" : "Local processing"}</strong> is selected.
+            {savedServer && <strong>{savedServer.libraryDevice ? " Shared library is on." : " Shared library is off."}</strong>}
+          </>}
+          {" "}Enabling uploads sends existing queued recordings and future speech to the selected service.
+        </p>
+        <Select label="Transcription service" disabled={editingLocked} value={cloud ? "openai" : "server"} options={[{ value: "openai", label: "OpenAI · API key" }, { value: "server", label: "Your server · Authentik" }]} onChange={(value) => { setDraft(value === "openai" ? DEFAULT_OPENAI : DEFAULT_SERVER); setMessage(""); }} />
         {cloud ? <>
           <Select label="OpenAI model" value={draft.model} options={OPENAI_MODELS.map((m) => ({ value: m.value, label: m.label }))} onChange={(model) => setDraft({ ...draft, model })} />
           <p className="text-sm text-muted">GPT Transcribe is the current recommended model. Clip timestamps are retained; GPT models do not provide word-level timing here. Older models retire February 26, 2027.</p>
@@ -83,7 +105,7 @@ export function ServerTranscription({ settings, save }: { settings: Settings; sa
             {!!status?.backlog && <p className="mt-1">Existing queue: about {queuedMinutes.toFixed(1)} minutes, or ${queuedCost.toFixed(2)} extra if uploaded once.</p>}
           </div>
           <p className="text-sm text-faint">Claude currently accepts text and images, not audio transcription. It is not an audio provider in this release.</p>
-        </> : <div className="grid gap-3">
+        </> : <fieldset disabled={editingLocked} className="grid min-w-0 gap-3">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.libraryDevice !== undefined}
             onChange={(e) => setDraft({ ...draft, libraryDevice: e.target.checked ? "My laptop" : undefined })} />
             Keep queued and future speech in my shared library</label>
@@ -92,14 +114,18 @@ export function ServerTranscription({ settings, save }: { settings: Settings; sa
               value={draft.libraryDevice} onChange={(e) => setDraft({ ...draft, libraryDevice: e.target.value })} />
             Audio and transcripts stay in your account on this server according to its retention policy. You can delete shared copies from Shared timeline.
           </label>}
-          {([["endpoint", "Transcription URL"], ["model", "Server model"], ["issuer", "Authentik issuer URL"], ["clientId", "OAuth public client ID"]] as const).map(([key, label]) => (
+          {SERVER_FIELDS.map(([key, label]) => (
             <label key={key} className="block text-sm text-muted">{label}<input className="mt-1 block w-full rounded-md border border-line bg-sunken px-3 py-2 text-text" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} spellCheck={false} /></label>
           ))}
-        </div>}
+          {serverChanged && <p role="status" className="text-sm text-muted">Unsaved changes. Uploads use your saved settings until you save these changes.</p>}
+        </fieldset>}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" disabled={busy || (cloud && (!keySupported || !hasKey)) || draft.libraryDevice?.trim() === ""} onClick={() => void save({ remoteTranscription: { ...draft } })}>{cloud ? "Enable OpenAI uploads" : "Enable server uploads"}</Button>
-          {settings.remoteTranscription?.authentication !== "apiKey" && settings.remoteTranscription && <Button size="sm" variant="secondary" onClick={() => void action(async () => setLogin(await backend.beginRemoteSignIn()))} disabled={busy || !!login || backend.kind === "demo"}>Sign in with Authentik</Button>}
-          {settings.remoteTranscription && <Button size="sm" variant="ghost" onClick={() => void save({ remoteTranscription: null })}>Use local processing</Button>}
+          <Button size="sm" variant="secondary" disabled={editingLocked || (cloud && (!keySupported || !hasKey)) || draft.libraryDevice?.trim() === "" || (!!savedServer && !cloud && !serverChanged)}
+            onClick={() => void action(() => save({ remoteTranscription: { ...draft } }), "save")}>
+            {cloud ? "Enable OpenAI uploads" : savedServer ? "Save server changes" : "Enable server uploads"}
+          </Button>
+          {savedServer && !cloud && <Button size="sm" variant="secondary" onClick={() => void action(async () => setLogin(await backend.beginRemoteSignIn()))} disabled={editingLocked || !!serverChanged || backend.kind === "demo"}>Sign in with Authentik</Button>}
+          {saved && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action(() => save({ remoteTranscription: null }), "save")}>Use local processing</Button>}
         </div>
         {login && <p role="status" className="text-sm text-text">Enter <strong className="font-mono select-all">{login.userCode}</strong> in the opened Authentik page. Waiting for approval…</p>}
         {message && <p role="status" className="text-sm text-muted">{message}</p>}

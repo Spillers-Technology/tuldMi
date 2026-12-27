@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceInfo, McpSettings, Retention, Settings, StorageStats, Theme, VadSettings } from "../../lib/ipc/types";
 import { DEFAULT_MCP, DEFAULT_VAD } from "../../lib/ipc/types";
 import { errorMessage } from "../../lib/ipc/backend";
-import { announceClipboardIntent } from "../../lib/clipboard";
-import { formatBytes, isMac, trayWord } from "../../lib/platform";
+import { retirePreparedTranscript } from "../../lib/clipboard";
+import { formatBytes, isLinux, isMac, trayWord } from "../../lib/platform";
+import { MODIFIER_CODES, acceleratorFromEvent } from "../../lib/keys";
 import { DAY, startOfDay } from "../../lib/time";
 import { useBackend, useSettings, useStatus, useStore } from "../../state/hooks";
 import { Button } from "../../components/ui/Button";
@@ -16,6 +17,7 @@ import { Logo } from "../../components/shell/Logo";
 import { ModelList } from "../shared/ModelList";
 import { SourceCard } from "../shared/SourceCard";
 import { MonitoringNote } from "../shared/MonitoringNote";
+import { useAudioRetention } from "../shared/useAudioRetention";
 import { useAppVersion } from "../../lib/version";
 import { IN_APP_SHORTCUTS } from "../shortcuts/ShortcutSheet";
 import { Group, Row, SectionHeader } from "./parts";
@@ -160,7 +162,11 @@ export function TranscriptionSection() {
     <>
       <SectionHeader
         title="Transcription"
-        description={settings.remoteTranscription ? "Queued speech is transcribed on your configured server. Recording, playback and your transcript library stay on this computer." : "Speech is transcribed on this computer. You can opt in to server processing below when local processing cannot keep up."}
+        description={settings.remoteTranscription?.libraryDevice
+          ? "Your server transcribes queued and future speech and keeps a shared copy of the audio and transcripts. Manage those copies in Shared timeline."
+          : settings.remoteTranscription
+            ? "Your selected service receives queued and future speech for transcription. Your local timeline stays on this computer."
+            : isLinux() ? "Local transcription can use a Vulkan GPU or the CPU. Engine status shows the active backend once a model loads." : "Speech is transcribed on this computer. You can opt in to server processing below when local processing cannot keep up."}
       />
       <Group>
         <Row label="Engine status" description={status ? queueMessage(status).detail : "Measuring queue health…"}>
@@ -255,32 +261,30 @@ export function RecordingSection() {
 // ---- Retention -------------------------------------------------------------------------------
 
 const RETENTION: { value: Retention; title: string; detail: string }[] = [
-  { value: "deleteAfterTranscription", title: "Delete after transcription", detail: "Audio is removed as soon as its transcript is ready; clips too quiet to transcribe are removed 24 hours after recording, and music 24 hours after it's judged music (until then it can be transcribed anyway). Smallest footprint; no playback." },
+  { value: "deleteAfterTranscription", title: "Delete after transcription", detail: "Permanently delete all completed local audio, including older recordings never shared and those whose shared copies were deleted or expired. Future audio is deleted after transcription. Quiet clips expire 24 hours after recording and music 24 hours after classification." },
   { value: "days7", title: "Keep for 7 days", detail: "Replay the past week, then audio is removed." },
   { value: "days30", title: "Keep for 30 days", detail: "A month of playback. A good balance for most people." },
   { value: "forever", title: "Keep indefinitely", detail: "Audio stays until you delete it. Uses the most disk over time." },
 ];
 
 export function RetentionSection() {
-  const { settings } = useSettings();
-  const save = usePatch();
-  if (!settings) return null;
+  const { retention, saving, choose } = useAudioRetention();
+  if (!retention) return null;
   return (
     <>
-      <SectionHeader title={settings.remoteTranscription?.libraryDevice ? "Local audio cache" : "Retention"}
-        description={settings.remoteTranscription?.libraryDevice
-          ? "Choose how long to keep audio on this laptop. Shared speech can be cleared after the server confirms storage. The homelab sets its own retention."
-          : "Choose how long to keep audio on this laptop. Local transcripts stay until you delete them."} />
+      <SectionHeader title="Local audio retention"
+        description="Choose how long to keep recordings on this computer. Local transcripts stay until you delete them. Shared copies follow the server’s separate retention policy." />
       <div role="radiogroup" aria-label="Audio retention" className="space-y-2">
         {RETENTION.map((r) => {
-          const on = settings.retention === r.value;
+          const on = retention === r.value;
           return (
             <button
               key={r.value}
               type="button"
               role="radio"
               aria-checked={on}
-              onClick={() => void save({ retention: r.value })}
+              disabled={saving}
+              onClick={() => void choose(r.value)}
               className={`flex w-full items-start gap-3.5 rounded-xl border px-4 py-3.5 text-left transition-colors duration-[140ms] ${
                 on ? "border-accent-line bg-accent-soft/60 shadow-1" : "border-line bg-surface hover:border-line-strong"
               }`}
@@ -290,9 +294,7 @@ export function RetentionSection() {
               </span>
               <span>
                 <span className="block text-base font-semibold text-text">{r.title}</span>
-                <span className="mt-0.5 block text-sm text-muted">{settings.remoteTranscription?.libraryDevice && r.value === "deleteAfterTranscription"
-                    ? "Free local space after confirmed offload. Replay shared speech from Shared timeline. Quiet clips and music follow the local 24-hour grace period."
-                    : r.detail}</span>
+                <span className="mt-0.5 block text-sm text-muted">{r.detail}</span>
               </span>
             </button>
           );
@@ -300,7 +302,7 @@ export function RetentionSection() {
       </div>
       <div className="mt-5 flex gap-3 rounded-xl border border-line-soft bg-sunken px-4 py-3 text-sm text-muted">
         <Lock size={15} className="mt-[1px] shrink-0 text-faint" aria-hidden />
-        <span>Shortening retention removes older audio at the next cleanup. Expired events keep their transcript and show "audio removed" in the timeline.</span>
+        <span>Shortening retention can delete recordings immediately. tuldMi does not check for a playable server copy first. Queued, in-progress and failed transcriptions keep their local audio.</span>
       </div>
     </>
   );
@@ -342,8 +344,8 @@ export function PrivacySection() {
       <SectionHeader title="Privacy & data" />
       <div className="mb-7 grid grid-cols-3 gap-2.5 max-[1100px]:grid-cols-1">
         {[
-          ["Local by default", "Your library lives in your data folder. If you enable server processing, queued and future speech is uploaded to that server."],
-          ["No telemetry", "No analytics or usage reporting. Network use is model downloads and, when you enable it, server transcription and Authentik sign-in."],
+          ["Local by default", "Server processing uploads queued and future speech. Enabling the shared library also stores audio and transcripts on your server."],
+          ["No telemetry", "No analytics or usage reporting. Network features include model downloads, optional server transcription, Authentik sign-in and the shared library."],
           ["You're in control", "Pause from anywhere, turn sources off, set retention, and delete anything at any time."],
         ].map(([t, d]) => (
           <div key={t} className="rounded-xl border border-line bg-surface p-3.5 shadow-1">
@@ -386,9 +388,9 @@ export function PrivacySection() {
       <AssistantsGroup />
 
       <Group title="Danger zone">
-        <Row label="Delete all history" description="Every transcript and recording, permanently. Settings and downloaded models are kept.">
+        <Row label="Delete local history" description="Remove transcripts and recordings from this computer. Shared copies, settings and downloaded models are kept.">
           <Button size="sm" variant="secondary" className="!text-danger" icon={<Trash2 size={13} />} onClick={() => setConfirmOpen(true)}>
-            Delete everything…
+            Delete local history…
           </Button>
         </Row>
       </Group>
@@ -406,7 +408,7 @@ export function PrivacySection() {
           try {
             await backend.deleteAllHistory();
             store.timeline.update((t) => ({ ...t, events: [], hasMore: false }));
-            toast.show({ level: "success", message: "All history deleted." });
+            toast.show({ level: "success", message: "Local history deleted." });
             setConfirmOpen(false);
           } catch (e) {
             toast.show({ level: "error", title: "Couldn't delete history", message: errorMessage(e) });
@@ -457,7 +459,7 @@ function AssistantsGroup() {
   const copy = async () => {
     if (!command) return;
     try {
-      announceClipboardIntent();
+      retirePreparedTranscript();
       await navigator.clipboard.writeText(command);
       toast.show({ level: "success", message: "Command copied." });
     } catch {
@@ -469,7 +471,7 @@ function AssistantsGroup() {
     <>
       <Group
         title="AI assistants (MCP)"
-        footer="Assistants that can also read files or run commands on this computer (most coding assistants can) can open the data folder directly, whatever these settings say."
+        footer="These limits apply to the assistant connection. Software running as you may also be able to request your device keys or read an unlocked library."
       >
         <Row
           label="Let AI assistants read your history"
@@ -598,8 +600,8 @@ function DeleteAllDialog({ open, onOpenChange, onConfirm }: { open: boolean; onO
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Delete all history?"
-      description="Every transcript and every recording will be permanently removed from this computer. This can't be undone."
+      title="Delete all local history?"
+      description="Every local transcript and recording will be permanently removed from this computer. Shared copies remain on the server. This can't be undone."
       initialFocus={() => input.current}
     >
       <form
@@ -628,7 +630,7 @@ function DeleteAllDialog({ open, onOpenChange, onConfirm }: { open: boolean; onO
             Cancel
           </Button>
           <Button type="submit" variant="danger" disabled={!ok || busy}>
-            Delete everything
+            Delete local history
           </Button>
         </div>
       </form>
@@ -711,28 +713,7 @@ function ThemePreview({ kind }: { kind: Theme }) {
 
 // ---- Shortcuts ---------------------------------------------------------------------------------
 
-const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
-
-/** KeyboardEvent -> Tauri accelerator, or null when it isn't a usable global shortcut. */
-export function acceleratorFromEvent(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">, mac = isMac()): string | null {
-  if (MODIFIER_CODES.has(e.code)) return null;
-  const mods: string[] = [];
-  if (mac ? e.metaKey : e.ctrlKey) mods.push("CommandOrControl");
-  if (mac && e.ctrlKey) mods.push("Control");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  let key: string | null = null;
-  const c = e.code;
-  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
-  else if (/^Digit\d$/.test(c)) key = c.slice(5);
-  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(c)) key = c;
-  else if (["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Space", "Insert", "Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Pause"].includes(c)) key = c;
-  if (!key) return null;
-  const isF = /^F\d+$/.test(key);
-  // A global shortcut needs Ctrl/Cmd or Alt (or be a function key) so it can't eat normal typing.
-  if (!isF && !mods.some((m) => m === "CommandOrControl" || m === "Alt" || m === "Control")) return null;
-  return [...mods, key].join("+");
-}
+export { acceleratorFromEvent };
 
 export function ShortcutsSection() {
   const { settings } = useSettings();
@@ -766,13 +747,13 @@ export function ShortcutsSection() {
   if (!settings) return null;
   return (
     <>
-      <SectionHeader title="Shortcuts" description={`One global shortcut pauses and resumes recording from anywhere — even when tuldMi is hidden in the ${trayWord()}.`} />
-      <Group title="Global">
+      <SectionHeader title="Shortcuts" description={isLinux() ? "Pause or resume while tuldMi has focus. For a system-wide pause command, assign tuldmi --pause in your desktop’s keyboard settings." : `One global shortcut pauses and resumes recording from anywhere — even when tuldMi is hidden in the ${trayWord()}.`} />
+      <Group title={isLinux() ? "Recording" : "Global"}>
         <div className="px-4 py-4">
           <div className="flex items-center gap-4">
             <div className="min-w-0 flex-1">
               <div className="text-base font-medium text-text">Pause / resume recording</div>
-              <div className="mt-0.5 text-sm text-muted">{capturing ? "Press the new key combination. Esc cancels." : "Works system-wide."}</div>
+              <div className="mt-0.5 text-sm text-muted">{capturing ? "Press the new key combination. Esc cancels." : isLinux() ? "Works in the tuldMi window." : "Works system-wide."}</div>
             </div>
             <div
               aria-live="polite"
@@ -836,9 +817,9 @@ export function StartupSection() {
   if (!settings) return null;
   return (
     <>
-      <SectionHeader title="Startup" description={`tuldMi lives in the ${isMac() ? "menu bar" : "system tray"}. Closing the window never stops recording — use Pause or Quit from the ${trayWord()}.`} />
+      <SectionHeader title="Startup" description={isLinux() ? "Minimize tuldMi to keep recording. Closing the window stops recording and quits the app." : `tuldMi lives in the ${isMac() ? "menu bar" : "system tray"}. Closing the window never stops recording — use Pause or Quit from the ${trayWord()}.`} />
       <Group>
-        <Row label="Launch at login" description={`Start tuldMi in the ${trayWord()} when you sign in. Off by default.`}>
+        <Row label="Launch at login" description={isLinux() ? "Open the tuldMi window when you sign in. Off by default." : `Start tuldMi in the ${trayWord()} when you sign in. Off by default.`}>
           <Switch checked={settings.launchAtLogin} label="Launch at login" onCheckedChange={(v) => void save({ launchAtLogin: v })} />
         </Row>
         <Row label="Start recording when tuldMi starts" description="If off, tuldMi opens paused and waits for you to press Resume.">
