@@ -56,7 +56,7 @@ jobs:
           app="target/universal-apple-darwin/release/bundle/macos/tuldMi.app"
           exe="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.spillerstech.tuldmi
-          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/$exe"
+          lipo "$app/Contents/MacOS/$exe" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
           plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/tuldMi-macos.zip"
