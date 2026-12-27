@@ -168,12 +168,16 @@ final class VisitVault {
             throw RouteError(message: "Wait for this visit’s transcript or upgrade to finish before sending it.")
         }
         var bytes = 0
-        let clips = try visit.segments.map { clip in
+        var clips: [Clip] = []
+        clips.reserveCapacity(visit.segments.count)
+        for clip in visit.segments {
             let opus = try audio(clip, visit: visit)
-            let text = includeText ? clip.text ?? "" : nil
-            bytes += (opus.count + 2) / 3 * 4 + 96 + (text?.utf8.count ?? 0)
+            let text: String? = includeText ? (clip.text ?? "") : nil
+            let audioBytes = (opus.count + 2) / 3 * 4
+            let textBytes = text?.utf8.count ?? 0
+            bytes += audioBytes + textBytes + 96
             guard bytes <= 24 * 1024 * 1024 - 256 else { throw VisitFailure.invalid }
-            return Clip(offsetMs: clip.offsetMs, durationMs: clip.durationMs, opus: opus, transcript: text)
+            clips.append(Clip(offsetMs: clip.offsetMs, durationMs: clip.durationMs, opus: opus, transcript: text))
         }
         return try JSONEncoder().encode(Transfer(
             version: visit.mixed == true ? 2 : 1,
