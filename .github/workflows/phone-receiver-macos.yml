@@ -30,8 +30,8 @@ jobs:
       - name: Build an isolated desktop receiver
         run: |
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          npx tauri build --target aarch64-apple-darwin --bundles app --no-default-features \
-            --config '{"identifier":"com.spillerstech.tuldmi.phonelink","productName":"tuldMi Phone Link"}'
+          npx tauri build --ci --target aarch64-apple-darwin --bundles app \
+            --config '{"identifier":"com.spillerstech.tuldmi.phonelink","productName":"tuldMi Phone Link"}' -- --no-default-features --locked
           app="target/aarch64-apple-darwin/release/bundle/macos/tuldMi Phone Link.app"
           codesign --verify --deep --strict "$app"
           plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
