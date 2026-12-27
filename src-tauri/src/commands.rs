@@ -145,12 +145,13 @@ pub async fn update_settings(
     if old.launch_at_login != saved.launch_at_login
         && let Err(e) = crate::sync_autostart(&app, saved.launch_at_login)
     {
-        // Don't let the setting claim something Windows didn't do.
+        // Don't let the setting claim something the desktop didn't do.
         let mut reverted = saved.clone();
         reverted.launch_at_login = old.launch_at_login;
         let _ = state.engine.update_settings(reverted);
         return Err(e);
     }
+    #[cfg(not(target_os = "linux"))]
     if old.pause_shortcut != saved.pause_shortcut
         && let Err(e) =
             crate::register_shortcut(&app, Some(&old.pause_shortcut), &saved.pause_shortcut)
@@ -189,6 +190,16 @@ pub async fn list_events(
 #[tauri::command]
 pub async fn get_event(state: State<'_, AppState>, id: String) -> Res<Option<SpeechEvent>> {
     state.engine.store().get_event(self::id(&id)?).map_err(err)
+}
+
+#[tauri::command]
+pub async fn playback_audio(state: State<'_, AppState>, id: Uuid) -> Res<tauri::ipc::Response> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.playback_audio(id))
+        .await
+        .map_err(err)?
+        .map(tauri::ipc::Response::new)
+        .map_err(err)
 }
 
 #[tauri::command]

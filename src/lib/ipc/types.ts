@@ -123,6 +123,8 @@ export interface SpeechEvent {
   id: Uuid;
   sessionId: Uuid;
   source: Source;
+  mixed?: boolean;
+  phoneVisit?: boolean;
   speaker: Speaker | null;
   startedAt: number;
   endedAt: number;
@@ -160,6 +162,7 @@ export interface SearchHit {
   eventId: Uuid;
   segmentId: Uuid;
   source: Source;
+  mixed?: boolean;
   /** Wall-clock time of the matching segment (event start + segment offset). */
   at: number;
   snippet: string;

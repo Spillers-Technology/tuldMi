@@ -1,3 +1,4 @@
+import { isLinux } from "../../lib/platform";
 import { Download, Mic, Monitor, Play } from "lucide-react";
 import type { CaptureStatus } from "../../lib/ipc/types";
 import { navigate } from "../../lib/router";
@@ -51,7 +52,7 @@ export function TimelineEmpty({ status }: { status: CaptureStatus | null }) {
           )}
           {settings && (
             <p className="flex items-center gap-2 text-sm text-faint">
-              Pause from anywhere with <Keys combo={settings.pauseShortcut} small />
+              {isLinux() ? "Pause in this window with" : "Pause from anywhere with"} <Keys combo={settings.pauseShortcut} small />
             </p>
           )}
         </div>

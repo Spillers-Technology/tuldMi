@@ -84,8 +84,8 @@ export interface Backend {
   revealPath(path: string): Promise<void>;
   quitApp(): Promise<void>;
 
-  /** Playable URL for a retained audio file, or null if this backend can't play audio. */
-  audioUrl(path: string): string | null;
+  /** Load the retained recording for playback by event ID. */
+  playbackAudio(id: string): Promise<Blob>;
 
   on<E extends BackendEventName>(event: E, handler: (payload: BackendEvents[E]) => void): Unsubscribe;
 }

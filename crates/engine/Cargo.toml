@@ -23,9 +23,10 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-cpal = "0.18"
 rubato = "5"
-rusqlite = { version = "0.41", features = ["bundled"] }
+ring = "0.17"
+zeroize = "1"
+tempfile = "3"
 opus = "0.4"
 ogg = "0.9"
 crossbeam-channel = "0.5"
@@ -37,6 +38,7 @@ fs4 = "0.13"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 # Enable the existing FFI crate's native Metal backend only on macOS. The wrapper's
 # GPU features otherwise forward their native features on every target. The provider
 # explicitly sets use_gpu, so it does not rely on whisper-rs's default parameter flag.
@@ -49,9 +51,25 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue"] }
 
 [dev-dependencies]
-tempfile = "3"
 hound = "3"
 
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 whisper-rs-sys = { version = "0.15", optional = true, features = ["vulkan"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(not(any(target_os = "windows", target_os = "android")))'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher"] }
+
+# Android uses VisitStore and Android Keystore. It only needs the engine's codec and DSP.
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18"

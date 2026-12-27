@@ -60,6 +60,18 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["segments"][0]["text"], "Fixture words")
 
+    def test_delete_before_first_commit_never_acknowledges_an_unseen_upload(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TULDMI_LIBRARY_DIR=folder):
+            worker.library.initialize()
+            headers = {"Authorization": "Bearer " + self.token()}
+            item = (str(uuid4()), 42, "Fixture", "mic")
+            path = "/v1/library/clips/" + item[0]
+            self.assertIsNone(worker.library.previous("user-1", item[0]))
+            self.assertEqual(self.client.delete(path, headers=headers).status_code, 404)
+            worker.library.save("user-1", item, {"text": "Fixture"}, b"sample")
+            self.assertEqual(self.client.delete(path, headers=headers).status_code, 204)
+            self.assertTrue(worker.library.save("user-1", item, {"text": "Retry"}, b"sample")["removed"])
+
     def test_two_laptops_share_durable_audio_only_with_their_account(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TULDMI_LIBRARY_DIR=folder):
             worker.library.initialize()
@@ -85,7 +97,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(wave.open(io.BytesIO(audio.content)).getnframes(), 1600)
             self.assertEqual(self.client.get(path + "/audio", headers=other).status_code, 404)
             self.assertEqual(self.client.get("/v1/library/clips", headers=other).json()["clips"], [])
-            self.assertEqual(self.client.delete(path, headers=other).status_code, 204)
+            self.assertEqual(self.client.delete(path, headers=other).status_code, 404)
             self.assertEqual(self.client.get(path + "/audio").status_code, 401)
             worker.library.initialize()  # reopen the existing store
             worker.library.expire(1)  # old capture time, newly offloaded
@@ -97,6 +109,28 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(self.client.delete(path, headers=headers).status_code, 204)
             self.assertEqual(self.client.get(path + "/audio", headers=headers).status_code, 404)
             self.assertEqual(clips(q="Fixture"), [])
+
+            self.assertEqual(self.client.delete(path, headers=headers).status_code, 204)
+            # A lost receipt must never resurrect deleted or expired audio,
+            # even after a restart or when a second inference was in flight.
+            worker.library.initialize()
+            for clip in (a, b):
+                retry = self.upload(clip=clip).json()
+                self.assertEqual(retry["archived"], clip["id"])
+                self.assertTrue(retry["removed"])
+                self.assertEqual(retry["text"], "Fixture words")
+            late = worker.library.save("user-1", worker.library.metadata(json.dumps(a)),
+                                       {"text": "Late result"}, b"late")
+            self.assertTrue(late["removed"])
+            self.assertEqual(clips(), [])
+            self.assertEqual(self.client.get(path + "/audio", headers=headers).status_code, 404)
+            with worker.library.database() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM words").fetchone()[0], 0)
+            # Another account can reuse the UUID. Its earlier no-op DELETE
+            # could not reserve an unknown ID or affect this account.
+            self.assertEqual(self.upload(token=self.token(sub="another-account"), clip=a).status_code, 200)
+            self.assertEqual(self.client.get(path + "/audio", headers=other).status_code, 200)
+            self.assertEqual(clips(), [])
 
     def test_busy_worker_rejects_without_running_another_inference(self):
         worker.slots.acquire()

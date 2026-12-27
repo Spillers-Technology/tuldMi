@@ -1,47 +1,48 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ChevronRight, Copy, Loader2, Music, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SpeechEvent } from "../../lib/ipc/types";
 import { Button } from "../../components/ui/Button";
 import type { Conversation } from "../../lib/time";
-import { buildTimeline, clock, dayKey, dayLabel, humanDuration, participants, speakerKeys, speakerOrder, startOfDay, transcriptText } from "../../lib/time";
+import { clock, dayLabel, humanDuration, participants, speakerKeys, speakerOrder, startOfDay, transcriptText } from "../../lib/time";
 import { isMac } from "../../lib/platform";
 import { DayIndex } from "./DayIndex";
 import { isTypingTarget, overlayOpen, plain } from "../../lib/keys";
 import { transition, useReducedMotion } from "../../lib/motion";
 import { useBackend, useStatus, useTimeline } from "../../state/hooks";
 import { useUi } from "../../state/ui";
-import { EventRow, MusicKept, isMusic } from "./EventRow";
+import { EventRow, MusicKept } from "./EventRow";
+import { indexTimeline, type MusicGroup, type DaySummary } from "./timelineRows";
+import { BOTTOM_SLACK, useTimelineWindow } from "./useTimelineWindow";
 import { useEventActions, useHistoryCopy } from "./actions";
 import { loadConversation, loadLocalWindow } from "./copyHistory";
 import { TimeRangeCopy } from "./TimeRangeCopy";
 import { TimelineEmpty } from "./TimelineEmpty";
 import { QueueNotice } from "./QueueNotice";
 
-const BOTTOM_SLACK = 64;
+const orders = new WeakMap<Conversation, Map<string, number>>();
+function orderFor(c: Conversation) {
+  let order = orders.get(c);
+  if (!order) {
+    order = speakerOrder(c.events);
+    orders.set(c, order);
+  }
+  return order;
+}
 
 export function Timeline({ routeEventId }: { routeEventId?: string }) {
   const { events, loading, hasMore, error, arrivals, loadOlder, ensureLoaded } = useTimeline();
   const status = useStatus();
   const ui = useUi();
   const reduced = useReducedMotion();
-  const scroller = useRef<HTMLDivElement>(null);
   const topSentinel = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useRef(true);
   const [unseen, setUnseen] = useState<string[]>([]);
-  const initialScrolled = useRef(false);
   const lastSeq = useRef(0);
-  const arrivedIds = useRef(new Set<string>());
-  const anchor = useRef<{ firstId: string; height: number; top: number } | null>(null);
-
-  const rows = useMemo(() => buildTimeline(events), [events]);
-  const latest = rows.findLast((row) => row.kind === "conversation");
-  const selectedConversation = useMemo(() => ui.selectedId
-    ? rows.find((row) => row.kind === "conversation" && row.conversation.events.some((ev) => ev.id === ui.selectedId))
-    : undefined, [rows, ui.selectedId]);
-  const conversationToCopy = selectedConversation ?? latest;
-  const flat = useMemo(() => events.map((e) => e.id), [events]);
+  const model = useMemo(() => indexTimeline(events), [events]);
+  const selectedConversation = ui.selectedId ? model.conversations[model.byId.get(ui.selectedId) ?? -1] : undefined;
+  const conversationToCopy = selectedConversation ?? model.latest;
   const actions = useEventActions();
   const backend = useBackend();
   const { busy: copyingHistory, prepared, copyPrepared, copyHistory } = useHistoryCopy();
@@ -56,29 +57,23 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
   // Row selection spans every event between the anchor and the target, in timeline order.
   const range = useMemo(() => {
     if (!ui.rangeAnchor || !ui.rangeTo) return null;
-    const a = flat.indexOf(ui.rangeAnchor);
-    const b = flat.indexOf(ui.rangeTo);
-    if (a < 0 || b < 0) return null;
-    return events.slice(Math.min(a, b), Math.max(a, b) + 1);
-  }, [ui.rangeAnchor, ui.rangeTo, flat, events]);
-  const rangeIds = useMemo(() => new Set(range?.map((e) => e.id) ?? []), [range]);
+    const a = model.byId.get(ui.rangeAnchor);
+    const b = model.byId.get(ui.rangeTo);
+    if (a === undefined || b === undefined) return null;
+    const start = Math.min(a, b), end = Math.max(a, b);
+    let endedAt = events[start].endedAt;
+    for (let i = start + 1; i <= end; i++) endedAt = Math.max(endedAt, events[i].endedAt);
+    return { start, end, length: end - start + 1, endedAt };
+  }, [ui.rangeAnchor, ui.rangeTo, model, events]);
   const copyRange = useCallback(async () => {
-    if (range?.length) await actions.copyTranscript(range, range.length === 1 ? "Event" : `${range.length} events`);
-  }, [range, actions]);
+    if (range) await actions.copyTranscript(events.slice(range.start, range.end + 1), range.length === 1 ? "Event" : `${range.length} events`);
+  }, [range, actions, events]);
   const copyRef = useRef({ range, copyRange });
   copyRef.current = { range, copyRange };
 
   // ---- scroll bookkeeping ------------------------------------------------------------------
 
-  const scrollToBottom = useCallback(
-    (smooth: boolean) => {
-      const el = scroller.current;
-      if (!el) return;
-      el.scrollTo({ top: el.scrollHeight, behavior: smooth && !reduced ? "smooth" : "auto" });
-    },
-    [reduced],
-  );
-
+  const { virtual, items, scroller, rows, active, pinned, jumpDay, opened, required, toggle, pendingJump } = useTimelineWindow(model, ui, range, hasMore);
   const onScroll = () => {
     const el = scroller.current!;
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK;
@@ -89,87 +84,60 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
     if (bottom && unseen.length) setUnseen([]);
   };
 
-  // First load: start at "now".
+  // Only animate the current batch once. Rows can remount repeatedly during scroll.
+  const arrived = useMemo(() => {
+    const newest = events.at(-1)?.startedAt ?? 0;
+    return new Set(arrivals.filter((a) => a.seq > lastSeq.current
+      && (events[model.byId.get(a.id) ?? -1]?.startedAt ?? -Infinity) >= newest - 10 * 60_000).map((a) => a.id));
+  }, [arrivals, events, model]);
   useLayoutEffect(() => {
-    if (!initialScrolled.current && !loading && events.length) {
-      initialScrolled.current = true;
-      scrollToBottom(false);
-    }
-  }, [loading, events.length, scrollToBottom]);
+    lastSeq.current = arrivals.at(-1)?.seq ?? 0;
+    if (arrived.size && !atBottomRef.current) setUnseen((u) => [...new Set([...u, ...arrived])]);
+  }, [arrivals, arrived]);
 
-  // Keep position when older history is prepended.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    const a = anchor.current;
-    if (!el || !a) return;
-    if (events[0] && events[0].id !== a.firstId) {
-      el.scrollTop = a.top + (el.scrollHeight - a.height);
-      anchor.current = null;
-    }
-  }, [events]);
-
-  // Live arrivals: follow if the user is at the bottom; otherwise count them. Never yank.
-  useLayoutEffect(() => {
-    const fresh = arrivals.filter((a) => a.seq > lastSeq.current);
-    if (!fresh.length) return;
-    lastSeq.current = fresh[fresh.length - 1].seq;
-    const newestStart = events[events.length - 1]?.startedAt ?? 0;
-    const live = fresh.filter((a) => {
-      const ev = events.find((e) => e.id === a.id);
-      return ev && ev.startedAt >= newestStart - 10 * 60_000;
-    });
-    live.forEach((a) => arrivedIds.current.add(a.id));
-    if (!live.length) return;
-    if (atBottomRef.current) requestAnimationFrame(() => scrollToBottom(true));
-    else setUnseen((u) => [...new Set([...u, ...live.map((a) => a.id)])]);
-  }, [arrivals, events, scrollToBottom]);
-
-  // Infinite scroll upward-in-time.
+  // Re-arm only after each successful page. An error requires explicit retry.
   useEffect(() => {
-    const s = topSentinel.current;
+    const sentinel = topSentinel.current;
     const root = scroller.current;
-    if (!s || !root || !hasMore) return;
-    const io = new IntersectionObserver(
-      (rec) => {
-        if (rec[0].isIntersecting && initialScrolled.current && events.length) {
-          anchor.current = { firstId: events[0].id, height: root.scrollHeight, top: root.scrollTop };
-          void loadOlder();
-        }
-      },
-      { root, rootMargin: "400px 0px 0px 0px" },
-    );
-    io.observe(s);
+    if (!sentinel || !root || !hasMore || loading || error || !events.length) return;
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && root.scrollTop <= 400) void loadOlder();
+    }, { root, rootMargin: "400px 0px 0px 0px" });
+    io.observe(sentinel);
     return () => io.disconnect();
-  }, [hasMore, events, loadOlder]);
+  }, [hasMore, loading, error, events.length, loadOlder, scroller]);
 
-  // Reveal the selected event (search jump, J/K).
+  const { jumpTo, routeRetrySeq } = ui;
+  // A failed initial page must wait for Retry. Calling ensureLoaded while the
+  // first page is missing starts another read, which could loop on failure.
+  const ready = !!events.length || (!loading && !error);
+  const recent = useRef(events);
+  recent.current = events;
   useEffect(() => {
-    if (!ui.selectedId || !ui.revealSeq) return;
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(ui.selectedId)}"]`);
-    if (el) {
-      el.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-      el.querySelector<HTMLElement>("[role=button]")?.focus({ preventScroll: true });
-    }
-  }, [ui.revealSeq, ui.selectedId, reduced, rows]);
-
-  // Deep link: #/timeline/<id>
-  useEffect(() => {
-    if (!routeEventId) return;
-    // `@N` = the Nth most recent event (handy for links and screenshots).
+    if (!routeEventId || !ready) return;
     if (routeEventId.startsWith("@")) {
-      if (loading || !events.length) return;
-      const ev = events[Math.max(0, events.length - 1 - (Number(routeEventId.slice(1)) || 0))];
-      requestAnimationFrame(() => ui.jumpTo(ev.id));
+      const offset = Math.max(0, Math.floor(Number(routeEventId.slice(1))) || 0);
+      const list = recent.current;
+      const ev = list[Math.max(0, list.length - 1 - offset)];
+      if (ev) jumpTo(ev.id);
       return;
     }
-    void ensureLoaded(routeEventId).then((ev) => ev && requestAnimationFrame(() => ui.jumpTo(ev.id)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeEventId, ensureLoaded, loading]);
+    const controller = new AbortController();
+    pendingJump.current = controller;
+    void ensureLoaded(routeEventId, controller.signal).then((ev) => {
+      if (pendingJump.current === controller) pendingJump.current = null;
+      if (ev && !controller.signal.aborted) jumpTo(ev.id);
+    });
+    return () => {
+      controller.abort();
+      if (pendingJump.current === controller) pendingJump.current = null;
+    };
+  }, [routeEventId, routeRetrySeq, ready, jumpTo, ensureLoaded, pendingJump]);
 
   const backToLive = useCallback(() => {
     setUnseen([]);
-    scrollToBottom(true);
-  }, [scrollToBottom]);
+    virtual.scrollToEnd();
+  }, [virtual]);
 
   // ---- keyboard: J/K, Enter, L/End ---------------------------------------------------------
 
@@ -194,12 +162,12 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
       }
       const key = e.key.toLowerCase();
       if (plain(e, true) && !selectingText && (key === "j" || key === "k")) {
-        if (!flat.length) return;
+        if (!events.length) return;
         e.preventDefault();
-        const i = u.selectedId ? flat.indexOf(u.selectedId) : -1;
-        const next = i < 0 ? flat.length - 1 : Math.max(0, Math.min(flat.length - 1, i + (key === "j" ? 1 : -1)));
-        if (e.shiftKey) u.selectRange(flat[next], { reveal: true });
-        else u.select(flat[next], { reveal: true });
+        const i = u.selectedId ? (model.byId.get(u.selectedId) ?? -1) : -1;
+        const next = i < 0 ? events.length - 1 : Math.max(0, Math.min(events.length - 1, i + (key === "j" ? 1 : -1)));
+        if (e.shiftKey) u.selectRange(events[next].id, { reveal: true });
+        else u.select(events[next].id, { reveal: true });
       } else if (plain(e) && e.key === "Enter" && u.selectedId && !(e.target as HTMLElement).closest?.("[role=button],button")) {
         e.preventDefault();
         u.toggleExpanded(u.selectedId);
@@ -210,7 +178,7 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [flat, backToLive]);
+  }, [model, events, backToLive]);
 
   const onSelect = useCallback((id: string) => uiRef.current.select(id), []);
   const onToggle = useCallback((id: string) => uiRef.current.toggleExpanded(id), []);
@@ -236,13 +204,13 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
               ? transcriptText(events.filter((ev) => ev.startedAt >= from && ev.startedAt < to))
               : loadLocalWindow(backend, { from, to }, signal).then(transcriptText), label, request)}
           >
-            {conversationToCopy?.kind === "conversation" && (
+            {conversationToCopy && (
               <Button
                 size="sm"
                 variant="ghost"
                 icon={<Copy size={14} aria-hidden />}
                 disabled={copyingHistory}
-                onClick={() => void copyWhole(conversationToCopy.conversation)}
+                onClick={() => void copyWhole(conversationToCopy)}
               >
                 {selectedConversation ? "Copy selected conversation" : "Copy latest conversation"}
               </Button>
@@ -254,13 +222,15 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
       <div
         ref={scroller}
         onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable]"
         role="feed"
         tabIndex={0}
         aria-busy={loading}
         aria-label="Conversation timeline"
       >
-        <div className="mx-auto w-full max-w-[820px] px-6 pb-10 max-[1100px]:px-4">
+        <div className="mx-auto w-full max-w-[820px] px-6 max-[1100px]:px-4">
+          <div className="relative" data-virtual-size style={{ height: events.length ? virtual.getTotalSize() : undefined, paddingTop: events.length ? virtual.options.paddingStart : 0 }}>
+          <div className={events.length ? "absolute inset-x-0 top-0" : ""}>
           <div ref={topSentinel} className="h-px" />
           {hasMore && events.length > 0 && (
             <div className="flex h-12 items-center justify-center gap-2 text-sm text-faint">
@@ -271,35 +241,50 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
           {!hasMore && events.length > 0 && <HistoryStart at={events[0].startedAt} />}
           {loading && events.length === 0 && <TimelineSkeleton />}
           {error && (
-            <div className="my-6 rounded-lg border border-line bg-surface p-4 text-base text-muted">
-              Couldn't load the timeline: <span className="text-text">{error}</span>
+            <div className="relative z-20 rounded-lg border border-line bg-surface p-4 text-base text-muted">
+              Couldn't load the timeline: <span className="text-text">{error}</span> <button type="button" disabled={loading} onClick={() => void loadOlder()}>Retry</button>
             </div>
           )}
-          {rows.map((row) => {
-            if (row.kind === "day") return <DayHeader key={row.key} at={row.at} events={events} />;
-            if (row.kind === "gap") return <GapRow key={row.key} from={row.from} to={row.to} />;
+          </div>
+          {items.map(({ index, start, key }) => {
+            const row = rows[index];
+            const sticky = index === pinned;
+            const ev = row.kind === "event" ? events[row.index] : undefined;
+            const prev = row.kind === "event" && !row.first ? events[row.index - 1] : undefined;
             return (
-              <ConversationBlock
-                key={row.key}
-                conversation={row.conversation}
-                selectedId={ui.selectedId}
-                rangeIds={rangeIds}
-                expanded={ui.expanded}
-                flashId={ui.flashId}
-                arrived={arrivedIds.current}
-                onSelect={onSelect}
-                onToggle={onToggle}
-                onRange={onRange}
-                copyingHistory={copyingHistory}
-                onCopy={() => void copyWhole(row.conversation)}
-              />
+              <div key={key} ref={virtual.measureElement} data-index={index}
+                className={sticky ? "sticky top-0 z-10 flow-root" : "absolute inset-x-0 top-0 flow-root"}
+                style={sticky ? undefined : { transform: `translateY(${start}px)` }}>
+                {row.kind === "day" && <DayHeader day={row.day} />}
+                {row.kind === "gap" && <GapRow from={row.from} to={row.to} />}
+                {row.kind === "conversation" && (
+                  <ConversationHeader conversation={row.conversation} copyingHistory={copyingHistory} onCopy={() => void copyWhole(row.conversation)} />
+                )}
+                {row.kind === "music" && (
+                  <MusicRun run={row} events={events} open={opened.has(row.key)} reveal={required.has(row.key)} onToggle={() => toggle(row.key)} />
+                )}
+                {row.kind === "event" && ev && (
+                  <EventRow ev={ev}
+                    showLabel={!prev || speakerKeys(prev).last !== speakerKeys(ev).first}
+                    showTime={!prev || clock(prev.startedAt) !== clock(ev.startedAt)}
+                    selected={ui.selectedId === ev.id}
+                    inRange={!!range && row.index >= range.start && row.index <= range.end}
+                    speakerOrder={orderFor(row.conversation)}
+                    expanded={ui.expanded.has(ev.id)}
+                    flash={ui.flashId === ev.id}
+                    arrived={arrived.has(ev.id)}
+                    onSelect={onSelect} onToggle={onToggle} onRange={onRange}
+                  />
+                )}
+              </div>
             );
           })}
-          <LiveEdge state={status?.state} />
+          {!!events.length && <div className="absolute inset-x-0 bottom-10"><LiveEdge state={status?.state} /></div>}
+          </div>
         </div>
       </div>
 
-      <DayIndex events={events} scroller={scroller} />
+      {model.days.length > 1 && <DayIndex days={model.days} peak={model.peak} active={active} onJump={jumpDay} />}
       </div>
 
       <AnimatePresence>
@@ -315,7 +300,7 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
               <span role="status" className="tnum font-medium">{range.length} {range.length === 1 ? "event" : "events"} selected</span>
               <span className="text-faint" aria-hidden>·</span>
               <span className="tnum text-muted">
-                {clock(range[0].startedAt)}–{clock(range.reduce((end, ev) => Math.max(end, ev.endedAt), range[0].endedAt))}
+                {clock(events[range.start].startedAt)}–{clock(range.endedAt)}
               </span>
               <button
                 type="button"
@@ -376,23 +361,20 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
 
 // ---- pieces ------------------------------------------------------------------------------------
 
-function DayHeader({ at, events }: { at: number; events: SpeechEvent[] }) {
-  const { title, detail } = dayLabel(at);
-  const dayEnd = at + 86_400_000;
-  const dayEvents = events.filter((e) => e.startedAt >= at && e.startedAt < dayEnd);
-  const speech = dayEvents.reduce((n, e) => n + (e.endedAt - e.startedAt), 0);
+const DayHeader = memo(function DayHeader({ day }: { day: DaySummary }) {
+  const { title, detail } = dayLabel(day.at);
   return (
-    <div id={`day-${dayKey(at)}`} data-day={at} className="sticky top-0 z-10 -mx-6 mb-2 mt-6 bg-canvas px-6 pb-2 pt-4 max-[1100px]:-mx-4 max-[1100px]:px-4">
+    <div id={`day-${day.key}`} data-day={day.at} className="-mx-6 bg-canvas px-6 pb-3 pt-4 max-[1100px]:-mx-4 max-[1100px]:px-4">
       <div className="flex items-baseline gap-3 border-b border-line-soft pb-2.5">
         <h2 className="font-display text-[23px] font-[480] leading-none tracking-[-0.015em] text-text">{title}</h2>
         <span className="text-sm text-muted">{detail}</span>
         <span className="ml-auto text-xs text-faint tnum">
-          {dayEvents.length} {dayEvents.length === 1 ? "event" : "events"} · {humanDuration(speech)} of speech
+          {day.count} {day.count === 1 ? "event" : "events"} · {humanDuration(day.speech)} of speech
         </span>
       </div>
     </div>
   );
-}
+});
 
 function GapRow({ from, to }: { from: number; to: number }) {
   return (
@@ -407,33 +389,12 @@ function GapRow({ from, to }: { from: number; to: number }) {
   );
 }
 
-function ConversationBlock({
-  conversation: c,
-  selectedId,
-  rangeIds,
-  expanded,
-  flashId,
-  arrived,
-  onSelect,
-  onToggle,
-  onRange,
-  copyingHistory,
-  onCopy,
-}: {
+function ConversationHeader({ conversation: c, copyingHistory, onCopy }: {
   conversation: Conversation;
-  selectedId: string | null;
-  rangeIds: Set<string>;
-  expanded: Set<string>;
-  flashId: string | null;
-  arrived: Set<string>;
-  onSelect: (id: string) => void;
-  onToggle: (id: string) => void;
-  onRange: (id: string) => void;
   copyingHistory: boolean;
   onCopy: () => void;
 }) {
-  const order = useMemo(() => speakerOrder(c.events), [c.events]);
-  const who = participants(c.events);
+  const who = useMemo(() => participants(c.events), [c]);
   const whoText = who.length > 1 ? `${who.slice(0, -1).join(", ")} & ${who[who.length - 1]}` : who.join("");
   const dur = c.endedAt - c.startedAt;
   return (
@@ -459,74 +420,40 @@ function ConversationBlock({
           </button>
         </div>
       </div>
-      <div className="flex flex-col gap-px">
-        {groupMusic(c.events).map((item) => {
-          const row = (ev: SpeechEvent, prev: SpeechEvent | undefined) => (
-            <EventRow
-              key={ev.id}
-              ev={ev}
-              showLabel={!prev || speakerKeys(prev).last !== speakerKeys(ev).first}
-              showTime={!prev || clock(prev.startedAt) !== clock(ev.startedAt)}
-              selected={selectedId === ev.id}
-              inRange={rangeIds.has(ev.id)}
-              speakerOrder={order}
-              expanded={expanded.has(ev.id)}
-              flash={flashId === ev.id}
-              arrived={arrived.has(ev.id)}
-              onSelect={onSelect}
-              onToggle={onToggle}
-              onRange={onRange}
-            />
-          );
-          if (item.events.length === 1) return row(item.events[0], c.events[c.events.indexOf(item.events[0]) - 1]);
-          // Open by itself when navigation lands inside it (J/K, a deep link, search, a range):
-          // a selected clip must never be one that isn't drawn.
-          const wanted = item.events.some((e) => e.id === selectedId || e.id === flashId || expanded.has(e.id) || rangeIds.has(e.id));
-          return <MusicRun key={`m:${item.events[0].id}`} events={item.events} render={row} reveal={wanted} />;
-        })}
-      </div>
     </section>
   );
 }
 
-/** Consecutive music events become one run (music is chopped into short clips by the speech
- *  detector); everything else stays one event per item. */
-function groupMusic(events: SpeechEvent[]): { events: SpeechEvent[] }[] {
-  const items: { events: SpeechEvent[] }[] = [];
-  for (const ev of events) {
-    const last = items[items.length - 1];
-    if (last && isMusic(ev) && isMusic(last.events[last.events.length - 1])) last.events.push(ev);
-    else items.push({ events: [ev] });
-  }
-  return items;
-}
-
-/** A run of music clips, collapsed to one row; opening it shows each clip (to play it, or to
- *  transcribe one anyway). "Transcribe anyway" on the run applies to every clip in it. */
-function MusicRun({ events, render, reveal }: { events: SpeechEvent[]; render: (ev: SpeechEvent, prev: SpeechEvent | undefined) => React.ReactNode; reveal: boolean }) {
-  const [userOpen, setOpen] = useState(false);
-  const open = userOpen || reveal;
+function MusicRun({ run, events, open, reveal, onToggle }: {
+  run: MusicGroup;
+  events: SpeechEvent[];
+  open: boolean;
+  reveal: boolean;
+  onToggle: () => void;
+}) {
   const actions = useEventActions();
-  const first = events[0];
-  const span = Math.max(...events.map((e) => e.endedAt)) - first.startedAt;
-  const withAudio = events.filter((e) => e.audio);
+  const first = events[run.start];
+  const transcribe = async () => {
+    for (let i = run.start; i < run.end; i++) {
+      if (events[i].audio) await actions.transcribeAnyway(events[i]);
+    }
+  };
   return (
-    <div>
       <div className="grid grid-cols-[56px_minmax(0,1fr)] items-center rounded-lg hover:bg-hover">
         <div className="select-none pr-3 text-right font-mono text-[11px] text-faint tnum">{clock(first.startedAt)}</div>
         <div className="flex items-center gap-2 py-1.5 text-base text-faint">
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} disabled={reveal} className="inline-flex items-center gap-1.5 rounded hover:text-text disabled:cursor-default">
+          <button type="button" onClick={onToggle} aria-expanded={open} disabled={reveal} className="inline-flex items-center gap-1.5 rounded hover:text-text disabled:cursor-default">
             <ChevronRight size={13} className={`transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
             <Music size={14} aria-hidden />
             <span className="italic">
-              Music · {humanDuration(span)} · {events.length} clips
+              Music · {humanDuration(run.span)} · {run.end - run.start} clips
             </span>
           </button>
-          {withAudio.length > 0 && <MusicKept />}
-          {withAudio.length > 0 && (
+          {run.hasAudio && <MusicKept />}
+          {run.hasAudio && (
             <button
               type="button"
-              onClick={() => void Promise.all(withAudio.map((e) => actions.transcribeAnyway(e)))}
+              onClick={() => void transcribe()}
               title="If this was speech, transcribe all of it"
               className="ml-1 rounded px-1.5 text-sm font-medium text-accent-text hover:bg-hover"
             >
@@ -535,8 +462,6 @@ function MusicRun({ events, render, reveal }: { events: SpeechEvent[]; render: (
           )}
         </div>
       </div>
-      {open && <div className="flex flex-col gap-px">{events.map((ev, i) => render(ev, events[i - 1]))}</div>}
-    </div>
   );
 }
 

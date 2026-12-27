@@ -5,14 +5,11 @@ import type { SpeechEvent } from "../lib/ipc/types";
 import { useBackend } from "./hooks";
 
 export type Availability =
-  | { ok: true; url: string }
+  | { ok: true }
   | { ok: false; reason: "demo" | "expired" | "notKept" | "pending"; message: string };
 
 export function audioAvailability(ev: SpeechEvent, backend: Backend): Availability {
-  if (ev.audio) {
-    const url = backend.audioUrl(ev.audio.path);
-    if (url) return { ok: true, url };
-  }
+  if (ev.audio && !ev.audioExpired) return { ok: true };
   if (backend.kind === "demo" && !ev.audioExpired)
     return { ok: false, reason: "demo", message: "Demo events have no recordings" };
   if (ev.audioExpired)
@@ -49,133 +46,210 @@ interface PlayerApi {
 
 const Ctx = createContext<PlayerApi | null>(null);
 
+interface Playback {
+  id: string;
+  loading: boolean;
+  durationMs: number;
+  positionMs: number;
+  seekMs?: number;
+  media?: {
+    audio: HTMLAudioElement;
+    url: string;
+    listeners: AbortController;
+    attempt?: Promise<void>;
+  };
+}
+
+function releaseMedia(playback: Playback) {
+  playback.loading = false;
+  const media = playback.media;
+  playback.media = undefined;
+  if (!media) return;
+  const { audio, listeners, url } = media;
+  listeners.abort();
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  URL.revokeObjectURL(url);
+}
+
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const backend = useBackend();
-  const audio = useRef<HTMLAudioElement | null>(null);
+  const active = useRef<Playback | null>(null);
+  const speed = useRef(1);
   const [eventId, setEventId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [rate, setRateState] = useState(1);
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const loadedUrl = useRef<string | null>(null);
-  const onPlayError = useCallback((e: unknown) => {
-    const m = playErrorMessage(e);
-    if (m) setError(m);
-  }, []);
-  const fallbackDuration = useRef(0);
 
-  if (!audio.current && typeof Audio !== "undefined") {
-    audio.current = new Audio();
-    audio.current.preload = "metadata";
-  }
-
-  useEffect(() => {
-    const a = audio.current;
-    if (!a) return;
-    const onTime = () => setCurrentMs(a.currentTime * 1000);
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
-    const onMeta = () => setDurationMs(Number.isFinite(a.duration) ? a.duration * 1000 : fallbackDuration.current);
-    const onErr = () => {
-      setPlaying(false);
-      setError("This recording couldn't be played. The file may have been moved or deleted.");
-    };
-    a.addEventListener("timeupdate", onTime);
-    a.addEventListener("play", onPlay);
-    a.addEventListener("pause", onPause);
-    a.addEventListener("ended", onPause);
-    a.addEventListener("loadedmetadata", onMeta);
-    a.addEventListener("error", onErr);
-    return () => {
-      a.pause();
-      a.removeEventListener("timeupdate", onTime);
-      a.removeEventListener("play", onPlay);
-      a.removeEventListener("pause", onPause);
-      a.removeEventListener("ended", onPause);
-      a.removeEventListener("loadedmetadata", onMeta);
-      a.removeEventListener("error", onErr);
-      a.removeAttribute("src");
-      a.load();
-    };
-  }, []);
-
-  const load = useCallback(
-    (ev: SpeechEvent): boolean => {
-      const a = audio.current;
-      const avail = audioAvailability(ev, backend);
-      setEventId(ev.id);
-      if (!a || !avail.ok) {
-        a?.pause();
-        setPlaying(false);
-        return false;
-      }
-      if (loadedUrl.current !== avail.url) {
-        setError(null);
-        loadedUrl.current = avail.url;
-        fallbackDuration.current = ev.audio?.durationMs ?? 0;
-        setDurationMs(fallbackDuration.current);
-        setCurrentMs(0);
-        a.src = avail.url;
-        a.playbackRate = rate;
-      }
-      return true;
-    },
-    [backend, rate],
-  );
-
-  const play = useCallback(
-    (ev: SpeechEvent, atMs?: number) => {
-      if (!load(ev)) return;
-      const a = audio.current!;
-      if (atMs != null) a.currentTime = atMs / 1000;
-      void a.play().catch(onPlayError);
-    },
-    [load],
-  );
-
-  const pause = useCallback(() => audio.current?.pause(), []);
-
-  const toggle = useCallback(
-    (ev?: SpeechEvent) => {
-      const a = audio.current;
-      if (!a) return;
-      if (ev && ev.id !== eventId) return play(ev);
-      if (!loadedUrl.current) {
-        if (ev) play(ev);
-        return;
-      }
-      if (a.paused) void a.play().catch(onPlayError);
-      else a.pause();
-    },
-    [eventId, play],
-  );
-
-  const seekFraction = useCallback((f: number) => {
-    const a = audio.current;
-    if (!a || !loadedUrl.current) return;
-    const d = Number.isFinite(a.duration) ? a.duration : fallbackDuration.current / 1000;
-    a.currentTime = Math.max(0, Math.min(d, f * d));
-    setCurrentMs(a.currentTime * 1000);
-  }, []);
-
-  const setRate = useCallback((r: number) => {
-    setRateState(r);
-    if (audio.current) audio.current.playbackRate = r;
+  const release = useCallback(() => {
+    const playback = active.current;
+    active.current = null;
+    if (playback) releaseMedia(playback);
   }, []);
 
   const stop = useCallback(() => {
-    const a = audio.current;
-    a?.pause();
+    release();
     setEventId(null);
+    setPlaying(false);
+    setCurrentMs(0);
+    setDurationMs(0);
+    setError(null);
+  }, [release]);
+
+  useEffect(() => {
+    const deleted = backend.on("tuldmi://event-deleted", (id) => {
+      if (active.current?.id === id) stop();
+    });
+    const updated = backend.on("tuldmi://event-upserted", (event) => {
+      if (active.current?.id === event.id && (!event.audio || event.audioExpired)) stop();
+    });
+    return () => {
+      deleted();
+      updated();
+      release();
+    };
+  }, [backend, release, stop]);
+
+  const startMedia = useCallback((playback: Playback) => {
+    const media = playback.media;
+    if (!media) return;
+    setError(null);
+    const attempt = media.audio.play();
+    media.attempt = attempt;
+    void attempt.catch((e: unknown) => {
+      if (playback.media !== media || media.attempt !== attempt) return;
+      const message = playErrorMessage(e);
+      if (!message) return;
+      if (!(e instanceof DOMException && e.name === "NotAllowedError")) releaseMedia(playback);
+      setPlaying(false);
+      setError(message);
+    });
+  }, []);
+
+  const seek = useCallback((playback: Playback, atMs: number) => {
+    const positionMs = Math.max(0, Math.min(playback.durationMs, atMs));
+    const audio = playback.media?.audio;
+    if (audio) audio.currentTime = positionMs / 1000;
+    else playback.seekMs = positionMs;
+    playback.positionMs = positionMs;
+    setCurrentMs(positionMs);
+  }, []);
+
+  const play = useCallback((ev: SpeechEvent, atMs?: number) => {
+    if (typeof Audio === "undefined" || !audioAvailability(ev, backend).ok) return;
+    const current = active.current;
+    if (current?.id === ev.id && (current.loading || current.media)) {
+      if (atMs != null) seek(current, atMs);
+      if (current.media) startMedia(current);
+      return;
+    }
+
+    release();
+    const playback: Playback = {
+      id: ev.id,
+      loading: true,
+      durationMs: ev.audio?.durationMs ?? 0,
+      positionMs: 0,
+    };
+    active.current = playback;
+    setEventId(ev.id);
+    setDurationMs(playback.durationMs);
+    setCurrentMs(0);
+    setPlaying(false);
+    setError(null);
+    if (atMs != null) seek(playback, atMs);
+
+    void backend.playbackAudio(ev.id).then((blob) => {
+      if (active.current !== playback || !playback.loading) return;
+      const audio = new Audio();
+      const listeners = new AbortController();
+      const url = URL.createObjectURL(blob);
+      playback.media = { audio, url, listeners };
+      playback.loading = false;
+      const options = { signal: listeners.signal };
+      const onTime = () => {
+        playback.positionMs = audio.currentTime * 1000;
+        setCurrentMs(playback.positionMs);
+      };
+      const onPlayPause = () => setPlaying(!audio.paused);
+      audio.addEventListener("timeupdate", onTime, options);
+      audio.addEventListener("play", onPlayPause, options);
+      audio.addEventListener("pause", onPlayPause, options);
+      audio.addEventListener("loadedmetadata", () => {
+        if (!Number.isFinite(audio.duration)) return;
+        playback.durationMs = audio.duration * 1000;
+        setDurationMs(playback.durationMs);
+      }, options);
+      audio.addEventListener("ended", () => {
+        onTime();
+        playback.seekMs = undefined;
+        releaseMedia(playback);
+        setPlaying(false);
+      }, options);
+      audio.addEventListener("error", () => {
+        releaseMedia(playback);
+        setPlaying(false);
+        setError("This recording couldn't be played.");
+      }, options);
+      audio.preload = "metadata";
+      audio.src = url;
+      audio.playbackRate = speed.current;
+      if (playback.seekMs != null) seek(playback, playback.seekMs);
+      startMedia(playback);
+    }).catch(() => {
+      if (active.current !== playback || (!playback.loading && !playback.media)) return;
+      releaseMedia(playback);
+      setPlaying(false);
+      setError("This recording couldn't be loaded.");
+    });
+  }, [backend, release, seek, startMedia]);
+
+  const pause = useCallback(() => {
+    const playback = active.current;
+    if (!playback) return;
+    playback.loading = false;
+    if (playback.media) {
+      playback.media.attempt = undefined;
+      playback.media.audio.pause();
+    }
     setPlaying(false);
   }, []);
 
+  const toggle = useCallback(
+    (ev?: SpeechEvent) => {
+      const playback = active.current;
+      if (ev && ev.id !== playback?.id) return play(ev);
+      if (!playback) return;
+      if (playback.loading) return;
+      const audio = playback.media?.audio;
+      if (!audio) {
+        if (ev) play(ev, playback.seekMs);
+      } else if (audio.paused) startMedia(playback);
+      else pause();
+    },
+    [pause, play, startMedia],
+  );
+
+  const seekFraction = useCallback((f: number) => {
+    const playback = active.current;
+    if (playback) seek(playback, f * playback.durationMs);
+  }, [seek]);
+
+  const setRate = useCallback((r: number) => {
+    speed.current = r;
+    setRateState(r);
+    const audio = active.current?.media?.audio;
+    if (audio) audio.playbackRate = r;
+  }, []);
+
   const getProgress = useCallback(() => {
-    const a = audio.current;
-    if (!a || !loadedUrl.current) return 0;
-    const d = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : fallbackDuration.current / 1000;
-    return d > 0 ? a.currentTime / d : 0;
+    const playback = active.current;
+    if (!playback || !playback.durationMs) return 0;
+    const audio = playback.media?.audio;
+    return (audio ? audio.currentTime * 1000 : playback.positionMs) / playback.durationMs;
   }, []);
 
   const api = useMemo(

@@ -16,6 +16,8 @@ their licenses, so they are listed explicitly.
 - whisper.cpp / ggml: MIT, https://github.com/ggml-org/whisper.cpp
 - libopus: BSD-3-Clause, https://opus-codec.org
 - SQLite: Public domain, https://sqlite.org
+- SQLCipher Community Edition (desktop), BSD-3-Clause, https://www.zetetic.net/sqlcipher/
+- OpenSSL (Windows desktop), Apache-2.0, https://www.openssl.org/
 - Khronos Vulkan headers (vulkan_core.h and vulkan.hpp): Apache-2.0, selected where dual-licensed; Copyright 2015–2025 The Khronos Group Inc. https://github.com/KhronosGroup/Vulkan-Headers and https://github.com/KhronosGroup/Vulkan-Hpp. License: [Apache-2.0](licenses/Apache-2.0.txt). The SDK/compiler and GPU driver are not bundled.
 
 Compiled into `tuldmi-speakers` (speaker separation), from sherpa-onnx's prebuilt
@@ -34,7 +36,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 - nlohmann/json: MIT, https://github.com/nlohmann/json (text in ONNX Runtime's ThirdPartyNotices.txt)
 - KISS FFT: BSD-3-Clause, https://github.com/mborgerding/kissfft
 
-## Rust crates (619)
+## Rust crates (649)
 
 | Name | Version | License | Repository |
 | --- | --- | --- | --- |
@@ -76,6 +78,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | bitflags | 1.3.2 | MIT/Apache-2.0 | https://github.com/bitflags/bitflags |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| block-padding | 0.3.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block2 | 0.6.2 | MIT | https://github.com/madsmtm/objc2 |
 | blocking | 1.7.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/blocking |
 | brotli | 9.0.0 | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli |
@@ -95,6 +98,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | cargo_metadata | 0.19.2 | MIT | https://github.com/oli-obk/cargo_metadata |
 | cargo_toml | 1.0.1 | Apache-2.0 OR MIT | https://gitlab.com/lib.rs/cargo_toml |
 | cargo-platform | 0.1.9 | MIT OR Apache-2.0 | https://github.com/rust-lang/cargo |
+| cbc | 0.1.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/block-modes |
 | cc | 1.10.0 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
 | cesu8 | 1.1.0 | Apache-2.0/MIT | https://github.com/emk/cesu8-rs |
 | cexpr | 0.6.0 | Apache-2.0/MIT | https://github.com/jethrogb/rust-cexpr |
@@ -110,8 +114,9 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | combine | 4.6.9 | MIT | https://github.com/Marwes/combine |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/concurrent-queue |
 | constant_time_eq | 0.3.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://github.com/cesarb/constant_time_eq |
-| cookie | 0.18.2 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs |
+| cookie | 0.18.4 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
+| core-foundation | 0.9.4 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | core-graphics | 0.25.0 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
@@ -133,6 +138,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | darling_macro | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | https://github.com/rustaudio/sample |
 | dbus | 0.9.12 | Apache-2.0/MIT | https://github.com/diwic/dbus-rs |
+| dbus-secret-service | 4.2.1 | MIT OR Apache-2.0 | https://github.com/open-source-cooperative/dbus-secret-service |
 | deflate64 | 0.1.12 | MIT | https://github.com/anatawa12/deflate64-rs |
 | defmt | 1.2.0 | MIT OR Apache-2.0 | https://github.com/knurling-rs/defmt |
 | defmt-macros | 1.2.0 | MIT OR Apache-2.0 | https://github.com/knurling-rs/defmt |
@@ -179,7 +185,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | foreign-types | 0.5.0 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | fs_extra | 1.3.0 | MIT | https://github.com/webdesus/fs_extra |
 | fs4 | 0.13.1 | MIT OR Apache-2.0 | https://github.com/al8n/fs4-rs |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
@@ -222,12 +228,12 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | heck | 0.5.0 | MIT OR Apache-2.0 | https://github.com/withoutboats/heck |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 | https://github.com/hermit-os/hermit-rs |
 | hex | 0.4.3 | MIT OR Apache-2.0 | https://github.com/KokaKiwi/rust-hex |
+| hkdf | 0.12.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/KDFs/ |
 | hmac | 0.12.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/MACs |
 | html5ever | 0.39.0 | MIT OR Apache-2.0 | https://github.com/servo/html5ever |
 | http | 1.5.0 | MIT OR Apache-2.0 | https://github.com/hyperium/http |
 | http-body | 1.1.0 | MIT | https://github.com/hyperium/http-body |
 | http-body-util | 0.1.5 | MIT | https://github.com/hyperium/http-body |
-| http-range | 0.1.6 | MIT | https://github.com/bancek/rust-http-range |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | https://github.com/seanmonstar/httparse |
 | hyper | 1.12.0 | MIT | https://github.com/hyperium/hyper |
 | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/hyper-rustls |
@@ -283,7 +289,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | libloading | 0.7.4 | ISC | https://github.com/nagisa/rust_libloading/ |
 | libloading | 0.8.9 | ISC | https://github.com/nagisa/rust_libloading/ |
 | libredox | 0.1.25 | MIT | https://gitlab.redox-os.org/redox-os/libredox |
-| libsqlite3-sys | 0.38.2 | MIT | https://github.com/rusqlite/rusqlite |
+| libsqlite3-sys | 0.39.1 | MIT | https://github.com/rusqlite/rusqlite |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/linux-raw-sys |
 | litemap | 0.8.3 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
@@ -308,15 +314,20 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | ndk-context | 0.1.1 | MIT OR Apache-2.0 | https://github.com/rust-windowing/android-ndk-rs |
 | ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 | https://github.com/rust-mobile/ndk |
 | new_debug_unreachable | 1.0.6 | MIT | https://github.com/mbrubeck/rust-debug-unreachable |
+| nix | 0.29.0 | MIT | https://github.com/nix-rust/nix |
 | nix | 0.31.3 | MIT | https://github.com/nix-rust/nix |
 | nom | 7.1.3 | MIT | https://github.com/Geal/nom |
 | nu-ansi-term | 0.50.3 | MIT | https://github.com/nushell/nu-ansi-term |
+| num | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-num/num |
 | num_enum | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | https://github.com/illicitonion/num_enum |
 | num_enum_derive | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | https://github.com/illicitonion/num_enum |
+| num-bigint | 0.4.8 | MIT OR Apache-2.0 | https://github.com/rust-num/num-bigint |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | https://github.com/rust-num/num-complex |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 | https://github.com/jhpratt/num-conv |
 | num-derive | 0.4.2 | MIT OR Apache-2.0 | https://github.com/rust-num/num-derive |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 | https://github.com/rust-num/num-integer |
+| num-iter | 0.1.46 | MIT OR Apache-2.0 | https://github.com/rust-num/num-iter |
+| num-rational | 0.4.2 | MIT OR Apache-2.0 | https://github.com/rust-num/num-rational |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | objc2 | 0.6.5 | MIT | https://github.com/madsmtm/objc2 |
 | objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | https://github.com/madsmtm/objc2 |
@@ -344,6 +355,8 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | ogg | 0.9.2 | BSD-3-Clause | https://github.com/RustAudio/ogg |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
 | open | 5.4.5 | MIT | https://github.com/Byron/open-rs |
+| openssl-src | 400.1.0+4.1.0 | MIT/Apache-2.0 | https://github.com/alexcrichton/openssl-src-rs |
+| openssl-sys | 0.9.119 | MIT | https://github.com/rust-openssl/rust-openssl |
 | option-ext | 0.2.0 | MPL-2.0 | https://github.com/soc/option-ext |
 | opus | 0.4.0 | MIT/Apache-2.0 | https://github.com/SpaceManiac/opus-rs |
 | opusic-sys | 0.7.5 | BSD-3-Clause | https://github.com/DoumanAsh/opusic-sys |
@@ -371,6 +384,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic-util |
 | potential_utf | 0.1.6 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | https://github.com/jhpratt/powerfmt |
+| ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | https://github.com/cryptocorrosion/cryptocorrosion |
 | precomputed-hash | 0.1.1 | MIT | https://github.com/emilio/precomputed-hash |
 | prettyplease | 0.2.37 | MIT OR Apache-2.0 | https://github.com/dtolnay/prettyplease |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | https://github.com/huonw/primal |
@@ -389,7 +403,10 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | rand | 0.10.3 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand | 0.8.8 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand_core |
+| rand_core | 0.6.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_pcg | 0.10.2 | MIT OR Apache-2.0 | https://github.com/rust-random/rngs |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | https://github.com/rust-windowing/raw-window-handle |
 | realfft | 3.5.0 | MIT | https://github.com/HEnquist/realfft |
@@ -406,7 +423,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | ring | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
 | rsqlite-vfs | 0.1.1 | MIT |  |
 | rubato | 5.0.1 | MIT OR Apache-2.0 | https://github.com/HEnquist/rubato |
-| rusqlite | 0.40.2 | MIT | https://github.com/rusqlite/rusqlite |
+| rusqlite | 0.41.1 | MIT | https://github.com/rusqlite/rusqlite |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustfft | 6.4.1 | MIT OR Apache-2.0 | https://github.com/ejmahler/RustFFT |
@@ -422,13 +439,17 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | schemars | 1.2.3 | MIT | https://github.com/GREsau/schemars |
 | schemars_derive | 0.8.22 | MIT | https://github.com/GREsau/schemars |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
+| secret-service | 4.0.0 | MIT OR Apache-2.0 | https://github.com/hwchen/secret-service-rs |
+| security-framework | 2.11.1 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
+| security-framework | 3.7.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
+| security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
 | selectors | 0.38.0 | MPL-2.0 | https://github.com/servo/stylo |
 | semver | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-repr |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | serde_spanned | 1.1.2 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
@@ -458,8 +479,10 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | softbuffer | 0.4.8 | MIT OR Apache-2.0 | https://github.com/rust-windowing/softbuffer |
 | soup3 | 0.5.0 | MIT | https://gitlab.gnome.org/World/Rust/soup3-rs |
 | soup3-sys | 0.5.0 | MIT | https://gitlab.gnome.org/World/Rust/soup3-rs |
+| sqlcipher-src | 419.0.6+sqlcipher-4.19.0-sqlite-3.53.4-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | https://github.com/LucaCappelletti94/sqlcipher-src |
 | sqlite-wasm-rs | 0.5.5 | MIT | https://github.com/Spxg/sqlite-wasm-rs |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | https://github.com/storyyeller/stable_deref_trait |
+| static_assertions | 1.1.0 | MIT OR Apache-2.0 | https://github.com/nvzqz/static-assertions-rs |
 | static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib | https://github.com/ChrisDenton/static_vcruntime |
 | strength_reduce | 0.2.4 | MIT OR Apache-2.0 | http://github.com/ejmahler/strength_reduce |
 | string_cache | 0.9.0 | MIT OR Apache-2.0 | https://github.com/servo/string-cache |
@@ -538,7 +561,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | untrusted | 0.9.0 | ISC | https://github.com/briansmith/untrusted |
 | ureq | 2.12.1 | MIT OR Apache-2.0 | https://github.com/algesten/ureq |
-| url | 2.5.8 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| url | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | urlpattern | 0.6.0 | MIT | https://github.com/denoland/rust-urlpattern |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT | https://github.com/hsivonen/utf8_iter |
 | uuid | 1.29.0 | Apache-2.0 OR MIT | https://github.com/uuid-rs/uuid |
@@ -632,14 +655,20 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | x11rb | 0.13.2 | MIT OR Apache-2.0 | https://github.com/psychon/x11rb |
 | x11rb-protocol | 0.13.2 | MIT OR Apache-2.0 | https://github.com/psychon/x11rb |
 | xattr | 1.6.1 | MIT OR Apache-2.0 | https://github.com/Stebalien/xattr |
+| xdg-home | 1.3.0 | MIT | https://github.com/zeenix/xdg-home |
 | xkeysym | 0.2.1 | MIT OR Apache-2.0 OR Zlib | https://github.com/notgull/xkeysym |
 | xz2 | 0.1.7 | MIT/Apache-2.0 | https://github.com/alexcrichton/xz2-rs |
 | yoke | 0.8.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | yoke-derive | 0.8.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+| zbus | 4.4.0 | MIT | https://github.com/dbus2/zbus/ |
 | zbus | 5.19.0 | MIT | https://github.com/z-galaxy/zbus/ |
+| zbus_macros | 4.4.0 | MIT | https://github.com/dbus2/zbus/ |
 | zbus_macros | 5.19.0 | MIT | https://github.com/z-galaxy/zbus/ |
+| zbus_names | 3.0.0 | MIT | https://github.com/dbus2/zbus/ |
 | zbus_names | 4.3.5 | MIT | https://github.com/z-galaxy/zbus/ |
 | zcheapstr | 1.1.0 | MIT | https://github.com/z-galaxy/zcheapstr/ |
+| zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |
+| zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |
 | zerofrom | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zeroize | 1.9.1 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
@@ -654,11 +683,14 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | zstd | 0.13.4 | BSD-3-Clause | https://github.com/gyscos/zstd-rs |
 | zstd-safe | 7.4.0 | BSD-3-Clause | https://github.com/gyscos/zstd-rs |
 | zstd-sys | 2.1.2+zstd.1.5.7 | BSD-3-Clause | https://github.com/gyscos/zstd-rs |
+| zvariant | 4.2.0 | MIT | https://github.com/dbus2/zbus/ |
 | zvariant | 5.15.1 | MIT | https://github.com/z-galaxy/zbus/ |
+| zvariant_derive | 4.2.0 | MIT | https://github.com/dbus2/zbus/ |
 | zvariant_derive | 5.15.1 | MIT | https://github.com/z-galaxy/zbus/ |
+| zvariant_utils | 2.1.0 | MIT | https://github.com/dbus2/zbus/ |
 | zvariant_utils | 4.2.0 | MIT | https://github.com/z-galaxy/zbus/ |
 
-## npm packages (58)
+## npm packages (60)
 
 | Name | Version | License | Repository |
 | --- | --- | --- | --- |
@@ -702,6 +734,8 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | @radix-ui/react-use-size | 1.1.5 | MIT | https://github.com/radix-ui/primitives |
 | @radix-ui/react-visually-hidden | 1.2.13 | MIT | https://github.com/radix-ui/primitives |
 | @radix-ui/rect | 1.1.3 | MIT | https://github.com/radix-ui/primitives |
+| @tanstack/react-virtual | 3.15.4 | MIT | https://github.com/TanStack/virtual |
+| @tanstack/virtual-core | 3.22.2 | MIT | https://github.com/TanStack/virtual |
 | @tauri-apps/api | 2.12.4 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
 | aria-hidden | 1.2.6 | MIT | https://github.com/theKashey/aria-hidden |
 | detect-node-es | 1.1.0 | MIT | https://github.com/thekashey/detect-node |
@@ -725,10 +759,10 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 
 | License expression | Total | Rust | npm |
 | --- | --- | --- | --- |
-| MIT OR Apache-2.0 | 279 | 279 | 0 |
-| MIT | 190 | 138 | 52 |
+| MIT OR Apache-2.0 | 297 | 297 | 0 |
+| MIT | 200 | 146 | 54 |
 | Apache-2.0 OR MIT | 55 | 54 | 1 |
-| MIT/Apache-2.0 | 25 | 25 | 0 |
+| MIT/Apache-2.0 | 26 | 26 | 0 |
 | Zlib OR Apache-2.0 OR MIT | 23 | 23 | 0 |
 | Unicode-3.0 | 18 | 18 | 0 |
 | Unlicense OR MIT | 10 | 10 | 0 |
@@ -741,6 +775,7 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | MIT OR Apache-2.0 OR Zlib | 4 | 4 | 0 |
 | OFL-1.1 | 3 | 0 | 3 |
 | Apache-2.0 OR ISC OR MIT | 2 | 2 | 0 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 2 | 2 | 0 |
 | BSD-3-Clause OR Apache-2.0 | 2 | 2 | 0 |
 | BSD-3-Clause OR MIT OR Apache-2.0 | 2 | 2 | 0 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 2 | 2 | 0 |
@@ -762,4 +797,5 @@ no-TTS static libraries (no espeak-ng or other text-to-speech code):
 | BSD-2-Clause OR MIT OR Apache-2.0 | 1 | 1 | 0 |
 | BSD-3-Clause AND MIT | 1 | 1 | 0 |
 | BSD-3-Clause/MIT | 1 | 1 | 0 |
+| MIT AND BSD-3-Clause AND blessing AND WTFPL | 1 | 1 | 0 |
 | Zlib OR MIT OR Apache-2.0 | 1 | 1 | 0 |

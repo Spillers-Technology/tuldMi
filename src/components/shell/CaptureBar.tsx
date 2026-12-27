@@ -1,8 +1,10 @@
 import { AlertTriangle, Loader2, Pause, Play } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CaptureStatus, Source, SourceStatus } from "../../lib/ipc/types";
 import { errorMessage } from "../../lib/ipc/backend";
 import { humanDuration } from "../../lib/time";
+import { acceleratorFromEvent } from "../../lib/keys";
+import { isLinux } from "../../lib/platform";
 import { navigate } from "../../lib/router";
 import { useBackend, useLevels, useSettings, useStatus } from "../../state/hooks";
 import { LiveMeter } from "../viz/LiveMeter";
@@ -47,17 +49,32 @@ export function CaptureBar() {
   const live = status?.state === "recording" || status?.state === "starting";
   const st = stateText(status);
 
-  const toggle = async () => {
-    if (!status) return;
+  const state = status?.state;
+  const toggle = useCallback(async (fromShortcut = false) => {
+    if (!state || busy) return;
     setBusy(true);
     try {
-      await backend.setPaused(!paused && status.state !== "stopped" && status.state !== "error" ? true : false);
+      await backend.setPaused(state === "recording" || state === "starting" || (fromShortcut && state === "error"));
     } catch (e) {
       toast.show({ level: "error", title: "Couldn't change recording state", message: errorMessage(e) });
     } finally {
       setBusy(false);
     }
-  };
+  }, [backend, busy, state, toast]);
+
+  // Linux has no native global shortcut manager. The settings recorder listens
+  // in the capture phase, so changing the shortcut doesn't toggle recording.
+  const shortcut = settings?.pauseShortcut;
+  useEffect(() => {
+    if (!isLinux() || !shortcut) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || acceleratorFromEvent(e, false) !== shortcut) return;
+      e.preventDefault();
+      if (!e.repeat) void toggle(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcut, toggle]);
 
   const elapsed = live && status?.sessionStartedAt ? humanDuration(now - status.sessionStartedAt) : null;
 
@@ -96,7 +113,7 @@ export function CaptureBar() {
           variant={paused || status?.state === "stopped" ? "primary" : "secondary"}
           size="md"
           disabled={!status || busy || status.state === "starting"}
-          onClick={toggle}
+          onClick={() => void toggle()}
           icon={paused || status?.state === "stopped" || status?.state === "error" ? <Play size={14} fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
           className="min-w-[92px]"
         >

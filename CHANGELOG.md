@@ -2,7 +2,33 @@
 
 All notable changes to tuldMi are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [Phone Link downloads](https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227) — 2026-12-27
+
+- Android 0.4.0 and iPhone 0.2.0 build 6 add microphone selection, saved two-input visits
+  on supported devices and queued transcription upgrades. The iPhone archive requires local signing.
+- Mac 0.8.0 receives visits by QR pairing on Intel and Apple Silicon. Back up your library
+  [before upgrading](docs/PRIVACY.md#upgrading-and-keeping-access).
+- Physical phone upgrades, dual-mic transfers and iPhone call recovery still need device checks.
+
+## 0.8.0 release candidate
+
+- Prevent retries from restoring shared clips removed after the worker upgrade. See the
+  [server guide](docs/SERVER.md) for retained identifiers and upgrade scope.
+
+- Recheck upload settings and the live queue after token refresh. Changing the server
+  requires a new sign-in. Selecting delete after transcription now requires explicit confirmation.
+- Stop a damaged migration before replacing the library. Preserve the original files and
+  pending key for recovery.
+- Build a Linux preview package on Debian 12 x64 with microphone and output capture,
+  Vulkan transcription, CPU fallback and Secret Service key storage. Closing the window stops recording.
+- Encrypt desktop history and retained recordings with separate keys protected by macOS
+  Keychain or Windows DPAPI. Existing libraries migrate on first launch. Read the
+  [upgrade guidance](docs/PRIVACY.md#upgrading-and-keeping-access) before installing.
+- Create the Android vault in the schema transaction and refuse to replace a missing vault.
+- Render a moving window of local and shared timeline rows. Long jumps batch page updates,
+  and new navigation cancels stale work. Interrupted jumps can be retried at the same URL.
+- Preserve local and shared audio bytes on both desktop playback transports. Recover
+  an interrupted first launch when a legacy database has no tables or recordings.
 
 ## 0.7.0 shared-library preview — 2026-12-15
 

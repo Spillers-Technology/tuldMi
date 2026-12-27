@@ -1,0 +1,89 @@
+name: Mobile native builds
+on:
+  push:
+    branches: [feat/ios-phone-link]
+    paths: ['ios/**', 'mobile/**', 'crates/**', 'Cargo.*', '.github/workflows/mobile-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mobile-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 32
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+      GGML_NATIVE: 'OFF'
+      GGML_OPENMP: 'OFF'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - run: npm ci --no-audit --no-fund
+      - run: brew install xcodegen
+      - run: bash ios/prepare.sh
+      - name: Build shared native core for iOS Simulator
+        run: |
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--target=arm64-apple-ios17.0-simulator -isysroot $SDKROOT"
+          cargo build --locked --manifest-path ios/native/Cargo.toml --target aarch64-apple-ios-sim
+      - name: Compile unsigned iOS app
+        run: |
+          xcodebuild -project ios/TuldMiPhone.xcodeproj -scheme TuldMiPhone \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            TULDMI_NATIVE_LIBRARY="$PWD/ios/native/target/aarch64-apple-ios-sim/debug/libtuldmi_ios.a" \
+            -derivedDataPath "$RUNNER_TEMP/tuldmi-ios" build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-native-lock
+          path: ios/native/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 2
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TULDMI_ANDROID_TARGET: x86_64
+      RUSTUP_TOOLCHAIN: 1.101.0
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the Android build toolchain
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target x86_64-linux-android
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends llvm libclang-dev
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'platforms;android-37.0' 'build-tools;36.0.0' 'build-tools;37.0.0' 'ndk;27.2.12479018'
+          npm ci --no-audit --no-fund
+      - run: npm run android:test
+      - run: npm run android:apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-native-lock
+          path: mobile/src-tauri/Cargo.lock
+          retention-days: 2

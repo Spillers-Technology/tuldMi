@@ -49,7 +49,7 @@ when no backend can be verified. A requested GPU setting alone is not an active 
 | `reveal_path` | `path: string` | `void` | Show a file (e.g. an export) in the file manager. |
 | `quit_app` | — | `void` | Ends the session cleanly, flushes in-progress speech, exits. |
 
-Audio playback: `convertFileSrc(event.audio.path)` (asset protocol, scoped to the data dir).
+Local playback uses `playback_audio({ id })`. Rust resolves the live asset by event UUID, authenticates it and returns Ogg Opus bytes as an ArrayBuffer. The webview creates a temporary blob URL for the player.
 
 ## Events (`listen`)
 

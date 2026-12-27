@@ -1,4 +1,5 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { requestAudio } from "./audio";
 import { listen } from "@tauri-apps/api/event";
 import type { Backend, BackendEventName, BackendEvents, EventCursor, Unsubscribe } from "./backend";
 import type {
@@ -52,9 +53,7 @@ export class TauriBackend implements Backend {
   revealPath = (path: string) => invoke<void>("reveal_path", { path });
   quitApp = () => invoke<void>("quit_app");
 
-  audioUrl(path: string) {
-    return convertFileSrc(path);
-  }
+  playbackAudio = (id: string) => requestAudio("playback_audio", id);
 
   on<E extends BackendEventName>(event: E, handler: (payload: BackendEvents[E]) => void): Unsubscribe {
     let disposed = false;

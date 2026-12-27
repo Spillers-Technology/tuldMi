@@ -1,4 +1,5 @@
-import { AudioLines, HardDrive, Info, Keyboard, Languages, Palette, Power, ShieldCheck, SlidersHorizontal, Timer } from "lucide-react";
+import { AudioLines, HardDrive, Info, Keyboard, Languages, Palette, Power, QrCode, ShieldCheck, SlidersHorizontal, Timer } from "lucide-react";
+import { PhoneLink } from "./PhoneLink";
 import type { ReactNode } from "react";
 import { navigate } from "../../lib/router";
 import { useSettings } from "../../state/hooks";
@@ -18,6 +19,7 @@ import {
 const SECTIONS: { id: string; label: string; icon: ReactNode; render: () => ReactNode }[] = [
   { id: "audio", label: "Audio sources", icon: <AudioLines size={15} />, render: () => <AudioSection /> },
   { id: "transcription", label: "Transcription", icon: <Languages size={15} />, render: () => <TranscriptionSection /> },
+  { id: "phone", label: "Phone transfer", icon: <QrCode size={15} />, render: () => <PhoneLink /> },
   { id: "recording", label: "Recording", icon: <SlidersHorizontal size={15} />, render: () => <RecordingSection /> },
   { id: "retention", label: "Retention", icon: <Timer size={15} />, render: () => <RetentionSection /> },
   { id: "privacy", label: "Privacy & data", icon: <ShieldCheck size={15} />, render: () => <PrivacySection /> },

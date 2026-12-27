@@ -101,6 +101,12 @@ fn records_speech_from_mic_into_store_and_audio_file() {
     let audio = ev.audio.clone().expect("audio retained");
     assert!(PathBuf::from(&audio.path).exists());
     assert!(PathBuf::from(&audio.path).starts_with(dir.path().join("audio")));
+    let disk = std::fs::read(&audio.path).unwrap();
+    assert_eq!(disk.len() as i64, audio.bytes);
+    assert!(!disk.starts_with(b"OggS"));
+    let clear = engine.playback_audio(ev.id).unwrap();
+    assert!(clear.starts_with(b"OggS"));
+    assert!(tuldmi_engine::encode::decode_ogg_opus(std::io::Cursor::new(&clear)).is_ok());
     // The fixture is ~6.5 s of speech; allow VAD trimming/merging slop but reject nonsense.
     assert!((3_000..=12_000).contains(&audio.duration_ms), "duration {}", audio.duration_ms);
     assert!(ev.ended_at > ev.started_at);
@@ -122,6 +128,9 @@ fn records_speech_from_mic_into_store_and_audio_file() {
     let engine2 = Engine::start_with_provider(config(dir.path()), sink2, Arc::new(FakeProvider::new())).unwrap();
     let again = engine2.list_events(None, 10).unwrap();
     assert!(again.iter().any(|e| e.id == ev.id && e.status == EventStatus::Queued));
+    assert_eq!(engine2.playback_audio(ev.id).unwrap(), clear);
+    engine2.delete_event_audio(ev.id).unwrap();
+    assert!(engine2.playback_audio(ev.id).is_err());
     engine2.shutdown();
 }
 
@@ -404,5 +413,87 @@ fn missing_device_notices_once_not_every_retry() {
     assert!(n <= 1, "{n} notices for one unavailable device; notify on state change only");
     let st = engine.status();
     assert_ne!(st.state, CaptureState::Recording, "nothing is being captured, so the status must not say Recording");
+    engine.shutdown();
+}
+
+#[test]
+fn imported_phone_visit_survives_restart_and_retries_without_duplicate_clips() {
+    use tuldmi_engine::encode::encode_ogg_opus;
+    use uuid::Uuid;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let start_engine = || Engine::start_with_provider(
+        config(dir.path()),
+        Arc::new(Collect::default()),
+        Arc::new(FakeProvider::new()),
+    ).unwrap();
+    let engine = start_engine();
+    let id = Uuid::new_v4();
+    let start = 1_780_000_000_000;
+    let samples = fixture();
+    let duration_ms = (samples.len() / 16) as i64;
+    let mut opus = Vec::new();
+    encode_ogg_opus(&mut opus, &samples).unwrap();
+    let make_clip = || PhoneClip { offset_ms: 1_250, duration_ms, opus: Zeroizing::new(opus.clone()), transcript: None };
+    let end = start + 1_250 + duration_ms;
+
+    let mut invalid = make_clip();
+    invalid.opus = Zeroizing::new(vec![0]);
+    assert!(engine.import_phone_visit(id, start, end, vec![make_clip(), invalid]).is_err());
+    assert!(engine.list_events(None, 10).unwrap().is_empty());
+
+    let receipt = engine.import_phone_visit(id, start, end, vec![make_clip()]).unwrap();
+    assert_eq!(receipt.clips, 1);
+    assert!(!receipt.already_received);
+    let event = engine.list_events(None, 10).unwrap().pop().unwrap();
+    assert_eq!(event.started_at, start + 1_250);
+    assert_eq!(event.ended_at, end);
+    let audio = event.audio.unwrap();
+    assert!(!std::fs::read(&audio.path).unwrap().starts_with(b"OggS"));
+    assert_eq!(engine.playback_audio(event.id).unwrap(), opus);
+    engine.shutdown();
+    drop(engine);
+
+    let reopened = start_engine();
+    let receipt = reopened.import_phone_visit(id, start, end, vec![make_clip()]).unwrap();
+    assert!(receipt.already_received);
+    assert_eq!(reopened.list_events(None, 10).unwrap().len(), 1);
+    assert_eq!(reopened.playback_audio(event.id).unwrap(), opus);
+    reopened.shutdown();
+}
+
+#[test]
+fn mixed_phone_visit_preserves_one_transcript_and_excludes_me_queries() {
+    use tuldmi_engine::engine::PhoneClip;
+    use tuldmi_engine::encode::encode_ogg_opus;
+    use tuldmi_engine::types::{SearchQuery, Source};
+    use uuid::Uuid;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::start_with_provider(config(dir.path()), Arc::new(Collect::default()),
+        Arc::new(FakeProvider::new())).unwrap();
+    let id = Uuid::new_v4();
+    let samples = fixture();
+    let duration_ms = (samples.len() / 16) as i64;
+    let mut opus = Vec::new();
+    encode_ogg_opus(&mut opus, &samples).unwrap();
+    let clip = || PhoneClip { offset_ms: 0, duration_ms, opus: Zeroizing::new(opus.clone()),
+        transcript: Some("Synthetic conversation marker".into()) };
+    let at = 1_780_000_000_000;
+    assert!(!engine.import_phone_conversation(id, at, at + duration_ms, true, vec![clip()]).unwrap().already_received);
+    assert!(engine.import_phone_conversation(id, at, at + duration_ms, true, vec![clip()]).unwrap().already_received);
+    let mut events = engine.list_events(None, 10).unwrap();
+    assert_eq!(events.len(), 1);
+    let event = events.pop().unwrap();
+    assert!(event.mixed && event.phone_visit && event.speaker.is_none());
+    assert_eq!(event.segments[0].text, "Synthetic conversation marker");
+    let store = engine.store();
+    assert!(store.get_event_matching(event.id, None, &[Source::Mic]).unwrap().is_none());
+    assert_eq!(store.event_summary(None, &[Source::Mic]).unwrap().0, 0);
+    let query = SearchQuery { text: "marker".into(), sources: vec![Source::Mic], ..Default::default() };
+    assert!(store.search_by_time(&query).unwrap().is_empty());
+    assert_eq!(store.search_by_time(&SearchQuery { sources: vec![], ..query }).unwrap().len(), 1);
     engine.shutdown();
 }

@@ -28,6 +28,13 @@ $ErrorActionPreference = 'Stop'
 if ($Endpoint -notmatch '^https://[a-z0-9]+\.codesigning\.azure\.net/?$') {
     throw "Endpoint '$Endpoint' is not a regional Artifact Signing endpoint (e.g. https://eus.codesigning.azure.net)."
 }
+if ($env:TULDMI_SIGN_CI -eq '1') {
+    foreach ($name in 'TULDMI_SIGN_ENDPOINT', 'TULDMI_SIGN_ACCOUNT', 'TULDMI_SIGN_PROFILE', 'TULDMI_SIGN_EXPECTED_SUBJECT', 'TULDMI_SIGN_DLIB') {
+        if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+            throw "Missing CI signing configuration: $name"
+        }
+    }
+}
 
 # DefaultAzureCredential shells out to `az`; make sure a freshly installed CLI is reachable.
 $azBin = 'C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin'
@@ -57,28 +64,38 @@ if (-not $Dlib -or -not (Test-Path $Dlib)) {
 $metadataDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
 New-Item -ItemType Directory -Force $metadataDir | Out-Null
 $metadata = Join-Path $metadataDir 'metadata.json'
+$previousCredential = $env:AZURE_TOKEN_CREDENTIALS
 try {
-    $json = @{
+    $settings = @{
         Endpoint               = $Endpoint.TrimEnd('/')
         CodeSigningAccountName = $AccountName
         CertificateProfileName = $ProfileName
         # Tauri signs from the build directory, which can be outside the checkout.
         # Signing must also work for source archives without Git metadata.
         CorrelationId          = "tuldmi-$([guid]::NewGuid().ToString('N'))"
-    } | ConvertTo-Json
+    }
+    if ($env:TULDMI_SIGN_CI -eq '1') {
+        # azure/login provides the federated identity through the CLI. Restrict
+        # both modern Azure.Identity and older dlib credential chains to it.
+        $env:AZURE_TOKEN_CREDENTIALS = 'AzureCliCredential'
+        $settings.ExcludeCredentials = @(
+            'EnvironmentCredential', 'WorkloadIdentityCredential', 'ManagedIdentityCredential',
+            'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+            'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+        )
+    }
+    $json = $settings | ConvertTo-Json
     [IO.File]::WriteAllText($metadata, $json, (New-Object System.Text.UTF8Encoding $false))
 
     foreach ($file in $Files) {
-        $path = (Resolve-Path $file).Path
+        $path = (Resolve-Path -LiteralPath $file).Path
         Write-Host "Signing $path"
         & $SignTool sign /fd SHA256 /tr 'http://timestamp.acs.microsoft.com' /td SHA256 /dlib $Dlib /dmdf $metadata $path
         if ($LASTEXITCODE -ne 0) { throw "signtool failed for $path (exit $LASTEXITCODE)" }
-        $sig = Get-AuthenticodeSignature $path
-        if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
-            throw "Signature on $path is $($sig.Status) / timestamped: $([bool]$sig.TimeStamperCertificate)"
-        }
+        & "$PSScriptRoot/verify-windows-release.ps1" -Files $path
     }
 } finally {
+    $env:AZURE_TOKEN_CREDENTIALS = $previousCredential
     Remove-Item -LiteralPath $metadata -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $metadataDir -Force -ErrorAction SilentlyContinue
 }

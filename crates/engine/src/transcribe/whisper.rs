@@ -20,11 +20,11 @@ impl WhisperProvider {
             .to_str()
             .filter(|s| !s.contains('\0'))
             .ok_or_else(|| Error::Model("invalid model path".into()))?;
-        // The feature compiles Metal on macOS and Vulkan on Windows. A requested
+        // The feature compiles Metal on macOS and Vulkan on Windows and Linux. A requested
         // flag alone is not proof of GPU initialization (see the native observer).
         let use_gpu = cfg!(all(
             feature = "whisper-gpu",
-            any(target_os = "macos", target_os = "windows")
+            any(target_os = "macos", target_os = "windows", target_os = "linux")
         )) && std::env::var_os("TULDMI_FORCE_CPU").is_none();
         let load = |gpu| {
             let mut params = WhisperContextParameters::default();

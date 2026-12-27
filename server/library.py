@@ -16,6 +16,13 @@ CREATE TABLE IF NOT EXISTS clips (
     source TEXT NOT NULL, transcript TEXT NOT NULL, result TEXT NOT NULL, audio BLOB NOT NULL,
     UNIQUE(owner, id)
 );
+CREATE TABLE IF NOT EXISTS removed (
+    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner, id)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS remember_removal AFTER DELETE ON clips
+BEGIN
+    INSERT OR IGNORE INTO removed(owner,id) VALUES (OLD.owner, OLD.id);
+END;
 CREATE INDEX IF NOT EXISTS expiry ON clips(received);
 CREATE INDEX IF NOT EXISTS timeline ON clips(owner, started DESC, id DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(transcript);
@@ -87,6 +94,11 @@ def previous(owner, clip):
 
 def save(owner, item, result, audio):
     with database() as db:
+        # Deletion or expiry can race inference. Recheck under the same writer
+        # lock as INSERT. The original receipt remains valid for local completion.
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM removed WHERE owner=? AND id=?", (owner, item[0])).fetchone():
+            return {**result, "removed": True}
         saved = db.execute("""INSERT INTO clips(owner,id,started,device,source,transcript,result,audio)
                             VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(owner,id) DO NOTHING""",
                            (owner, *item, result["text"], json.dumps(result), audio))
@@ -122,5 +134,12 @@ def recording(owner, clip):
 
 def remove(owner, clip):
     with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # A successful deletion must cover either a committed clip or an
+        # existing removal. Never acknowledge an unseen, in-flight UUID.
+        if not db.execute("SELECT 1 FROM clips WHERE owner=? AND id=?", (owner, clip)).fetchone():
+            if db.execute("SELECT 1 FROM removed WHERE owner=? AND id=?", (owner, clip)).fetchone():
+                return
+            raise HTTPException(404, "Recording unavailable")
         db.execute("DELETE FROM words WHERE rowid IN (SELECT rowid FROM clips WHERE owner=? AND id=?)", (owner, clip))
         db.execute("DELETE FROM clips WHERE owner=? AND id=?", (owner, clip))

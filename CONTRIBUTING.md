@@ -25,6 +25,22 @@ Thanks for helping. tuldMi handles people's conversations, so two rules outrank 
 - `npx tauri build --bundles app,dmg` builds an ad-hoc signed app and disk image (CI does the
   same: `.github/workflows/macos.yml`)
 
+## Setup (Linux, Debian 12 x86-64)
+
+Install the [Linux build dependencies](docs/INSTALL.md#linux) and use an unlocked Secret
+Service keyring for local storage tests. For development, override the Windows defaults
+and use headers compatible with whisper.cpp. The [Debian package script](scripts/linux-deb.sh)
+already does this.
+
+```sh
+export RUSTUP_TOOLCHAIN=stable
+export LIBCLANG_PATH="$(llvm-config --libdir)"
+headers=$(bash scripts/linux-vulkan-headers.sh)
+export CPLUS_INCLUDE_PATH="$headers${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+```
+
+See [GPU checks](docs/GPU.md#linux-build-and-validation) for verification with base.en.
+
 ## Run
 
 ```

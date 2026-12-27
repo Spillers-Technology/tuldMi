@@ -16,7 +16,7 @@ on:
       runner:
         description: 'Runner (xlarge has Metal GPU support and uses metered larger-runner billing)'
         type: choice
-        options: [macos-15, macos-15-xlarge]
+        options: [macos-26, macos-15, macos-15-xlarge]
         default: macos-15
       require_metal:
         description: 'Fail if Metal hardware inference cannot be verified'
@@ -30,13 +30,9 @@ concurrency:
 jobs:
   build:
     name: ARM64 clippy, tests, disk image
-    # Preview prereleases attach separately verified artifacts.
-    if: >-
-      github.event_name != 'release' ||
-      !(github.event.release.prerelease &&
-        (startsWith(github.event.release.tag_name, 'intel-preview-') ||
-         startsWith(github.event.release.tag_name, 'shared-library-preview-')))
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-15' }}
+    # Only desktop version tags take a DMG. The other release channels supply their own assets.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 75
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.4'
@@ -86,6 +82,9 @@ jobs:
       - run: python3 scripts/check-gpu-features.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p tuldmi-engine -p tuldmi -p tuldmi-mcp -p tuldmi-speakers
+        timeout-minutes: 12
+        env:
+          TULDMI_HEADLESS_KEYCHAIN_TESTS: "1"
       - name: Real speech, CPU fallback and Metal when a device is exposed
         run: bash scripts/verify-macos-gpu.sh "$MODE"
         env:

@@ -26,11 +26,10 @@ It **cannot**:
 
 Turning access off, or narrowing it, takes effect on the assistant's next request.
 
-These limits apply to what `tuldmi-mcp` answers, and nothing else. An assistant that can also read
-files or run commands on your computer (Claude Code and other coding assistants usually can) can
-open the data folder directly, audio included, whether or not this is on; the history is not
-encrypted ([PRIVACY.md](PRIVACY.md)). Treat such an assistant as having access to everything
-tuldMi recorded.
+These limits govern requests to `tuldmi-mcp`. The helper opens the encrypted desktop library
+read-only in the next release. Run the desktop app first to upgrade an existing library.
+An assistant with permission to run local programs as you may have other ways to access an
+unlocked library or request OS keys. See [local encryption](PRIVACY.md#local-encryption).
 
 ## Connect your assistant
 
@@ -38,6 +37,7 @@ The program is installed with tuldMi:
 
 - **Windows:** `%LOCALAPPDATA%\tuldMi\tuldmi-mcp.exe`
 - **macOS:** `/Applications/tuldMi.app/Contents/MacOS/tuldmi-mcp`
+- **Linux preview** uses `/usr/bin/tuldmi-mcp` in the signed-in desktop session.
 
 Settings › Privacy & data › AI assistants shows the exact command for this computer, with a copy
 button.

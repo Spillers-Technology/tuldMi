@@ -27,11 +27,11 @@ The engine has no Tauri dependency and is tested on its own (`cargo test -p tuld
    └─► SpeechDetector (Silero v6 via whisper.cpp ggml; energy fallback)
          └─► Segmenter (pre-roll 300 ms, post-roll 700 ms, hysteresis, 30 s max with
                overlap-split, 2 s idle history; memory bounded)
-               └─► SpeechSegment ──► write_ogg_opus (atomic .part → rename)
-                                     └─► Store::insert_event (event + asset + queued job, one txn)
+               └─► SpeechSegment ──► encode_ogg_opus → Store::write_audio (sealed, atomic)
+                                     └─► Store::insert_event_with_id (event + asset + queued job, one txn)
                                            └─► EventUpserted ──► UI; wake ASR
  tuldmi-asr                               [one thread]
-   Store::next_job ─► read_ogg_opus_16k ─► WhisperProvider::transcribe
+   Store::next_job ─► Store::decode_audio ─► WhisperProvider::transcribe
    ─► (system event, separation on) samples ─► tuldmi-speakers ─► conversation tracker ─►
        split segments by speaker (docs/design/speakers.md) ─► save_transcript(_with_speakers)
    ─► (retention = delete-after-transcription ⇒ expire audio, unless the energy gate
@@ -74,8 +74,9 @@ Pause, device loss and shutdown flush the in-progress segment instead of droppin
 `~/Library/Application Support/com.spillerstech.tuldmi` on macOS.
 
 ```
-tuldmi.db            SQLite (WAL); schema in crates/engine/src/storage/migrations/
-audio/YYYY/MM/DD/    <event-uuid>.ogg — Ogg Opus, 16 kHz mono, 24 kbps (~3 KB/s of speech)
+tuldmi.key           Keychain or Secret Service item ID, or DPAPI-protected keys
+tuldmi.db            SQLCipher (WAL), schema in crates/engine/src/storage/migrations/
+audio/YYYY/MM/DD/    <event-uuid>.ogg — AES-GCM sealed Ogg Opus, 16 kHz mono, 24 kbps (~3 KB/s of speech)
 models/              downloaded ggml Whisper models
 logs/                daily-rotated tuldmi.log (no transcript text, no audio content)
 ```
@@ -100,19 +101,39 @@ Design choices that matter for a long-lived memory database:
   media files, append-friendly tables), so a future integration can join on time ranges without
   either app depending on the other.
 
-Encryption at rest is not implemented in v0.1.0 (see PRIVACY.md). The seams for it are the
-store's single connection (SQLCipher-compatible) and the single audio writer/reader pair.
+The engine provisions two independent 256-bit keys per desktop library. The macOS login
+Keychain holds the secret under a random account ID. Windows uses current-user DPAPI. Linux
+uses the desktop Secret Service. Startup serializes provisioning with
+`tuldmi.lock`. Read-only MCP opens require completed provisioning. Both paths check SQLCipher
+availability and read the schema with the key before serving queries. Temporary tables stay in memory.
+
+Legacy upgrades checkpoint the WAL, take an exclusive SQLite lock, run
+[`sqlcipher_export`](https://www.zetetic.net/sqlcipher/sqlcipher-api/#sqlcipher_export),
+preserve the schema version and check integrity. The pending key survives retries. Managed
+audio files are replaced individually, followed by the database. Existing sealed files must
+authenticate on retry. The app promotes the pending key file after schema initialization.
+
+The writer allocates the event UUID before encoding. Each clip contains a version marker,
+a random 96-bit nonce, the ciphertext and a 128-bit GCM tag. Its relative path is authenticated.
+Transcription, speaker backfill, playback and MCP share the authenticated reader. Android uses
+its own Kotlin VisitStore and Keystore-wrapped AES key. See [Privacy](PRIVACY.md#local-encryption).
 
 ## Shell behaviour
 
-- The engine starts with the app, not the window. Closing the window hides it; capture
+On Linux the main window opens visibly, including at login. Minimize keeps capture running.
+Close quits and flushes speech. The window title tracks recording state. The pause shortcut
+works in the focused window, and desktop key bindings can invoke `tuldmi --pause`.
+
+Windows and macOS use a tray or menu bar icon.
+
+- Closing the window hides it. Capture
   continues and the tray shows it. The first such close while recording explains this in a
   native dialog with a "Pause recording" option.
 - Tray: status, pause/resume, open, per-source status, transcription backlog, settings, quit.
   Icons are drawn at runtime per state (recording / paused / idle / error).
 - Global shortcut (default `Ctrl+Shift+\``; `Cmd+Alt+\`` on macOS, which reserves `Cmd+Shift+\``) toggles pause from anywhere.
 - Launch at login is opt-in (`--minimized` starts in the tray once onboarding is done).
-- All commands are `async` (off the UI thread). The asset protocol is scoped to `audio/`.
+- All commands are `async` (off the UI thread). Playback accepts an event ID and returns authenticated bytes over binary IPC.
 
 ## Platform providers
 
@@ -120,7 +141,15 @@ store's single connection (SQLCipher-compatible) and the single audio writer/rea
 |---|---|---|---|
 | Windows 10/11 | WASAPI (cpal) | WASAPI loopback on the render endpoint (cpal) | implemented |
 | macOS 15.4+ | Core Audio (cpal) | Core Audio process tap (`capture/macos_tap.rs`) | implemented (preview) |
-| Linux | PipeWire/ALSA (cpal) | PipeWire monitor source | planned — new `AudioCaptureProvider` |
+| Linux | PulseAudio input | Selected output's monitor | Debian x64 preview with PulseAudio or PipeWire-Pulse |
+
+### Linux capture
+
+The provider queries the session audio server with `pactl`, matches each output to its
+monitor and keeps those monitors out of the microphone list. A `parec` process per enabled
+source delivers raw PCM over a socket to the bounded capture queue. No temporary recording
+is written. Default-device checks refresh a shared snapshot off the engine thread.
+A missing or mismatched route reports a device error and allows the engine to retry.
 
 ### macOS system audio
 

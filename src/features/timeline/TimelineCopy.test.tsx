@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { compareEvents } from "../../lib/ipc/backend";
-import { DEFAULT_SETTINGS } from "../../lib/ipc/types";
+import { DEFAULT_SETTINGS, MUSIC_NOTE } from "../../lib/ipc/types";
 import type { SpeechEvent } from "../../lib/ipc/types";
 import { MINUTE, stamp, startOfDay } from "../../lib/time";
 import { localMinuteChoices } from "./localTime";
@@ -33,7 +33,7 @@ function recording(index: number, startedAt: number): SpeechEvent {
   };
 }
 
-type CursorArgs = { before?: number; beforeId?: string; limit?: number; query?: string };
+type CursorArgs = { id?: string; before?: number; beforeId?: string; limit?: number; query?: string };
 function clipboardFixture() {
   const writeText = vi.fn(async (_: string) => {});
   const write = vi.fn();
@@ -42,18 +42,44 @@ function clipboardFixture() {
 let clipboard: ReturnType<typeof clipboardFixture>;
 function nativeFixture(events: SpeechEvent[], opts: {
   failHistory?: boolean;
+  failFirstPageOnce?: boolean;
+  jump?: { target: SpeechEvent; gate: Promise<void> };
   historyGate?: Promise<void>;
   pauseBefore?: number;
 } = {}) {
-  const shared = events.map((ev) => ({
+  let shared = events.map((ev) => ({
     id: ev.id, started: ev.startedAt, device: "Fixture laptop", source: ev.source, transcript: ev.segments[0].text,
   }));
+  let failFirstPage = opts.failFirstPageOnce;
   const commands = vi.fn((cmd, raw) => {
     const args = raw as CursorArgs;
     if (cmd === "get_settings") return settings;
-    if (cmd === "get_status") return null;
+    if (cmd === "get_status") return opts.jump ? {
+      state: "recording", transcriber: "working", sources: [], backlog: 1,
+      queue: { oldestEventId: opts.jump.target.id, audioMs: 1000 },
+    } : null;
+    if (cmd === "get_event") {
+      const target = events.find((event) => event.id === args.id) ?? null;
+      return opts.jump ? opts.jump.gate.then(() => target) : target;
+    }
+    if (cmd === "search" && opts.jump) {
+      const ev = opts.jump.target;
+      return [{ eventId: ev.id, segmentId: ev.segments[0].id, source: ev.source, at: ev.startedAt, snippet: ev.segments[0].text }];
+    }
     if (cmd === "list_models") return [];
+    if (cmd === "library_delete") {
+      shared = shared.filter((clip) => clip.id !== args.id);
+      return null;
+    }
+    if (cmd === "delete_event") {
+      events = events.filter((ev) => ev.id !== args.id);
+      return null;
+    }
     if (cmd === "list_events" || cmd === "library_clips") {
+      if (cmd === "list_events" && failFirstPage) {
+        failFirstPage = false;
+        throw new Error("First page unavailable");
+      }
       if (args.beforeId === "") throw new Error("Invalid UUID");
       if (opts.failHistory && args.beforeId) throw new Error("History unavailable");
       const matches = (ev: { startedAt: number; id: string }) =>
@@ -79,7 +105,20 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion"), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("CSS", { escape: (text: string) => text });
-  HTMLElement.prototype.scrollTo = () => {};
+  // jsdom has no layout. Give the real virtualizer a viewport and measured rows.
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute("data-index") ? 60 : 600;
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return parseFloat(this.querySelector<HTMLElement>("[data-virtual-size]")?.style.height ?? "") || 600;
+  });
+  HTMLElement.prototype.scrollTo = function (opts) {
+    if (typeof opts !== "object" || opts.top == null || opts.top === this.scrollTop) return;
+    this.scrollTop = opts.top;
+    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
+  };
   HTMLElement.prototype.scrollIntoView = () => {};
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -111,14 +150,104 @@ function pausedPage() {
 describe("transcript copy from the desktop routes", () => {
   const conversation = Array.from({ length: 210 }, (_, i) => recording(i + 1, now - 28 * MINUTE + Math.floor(i / 3) * 24_000));
 
+  it("waits for explicit Retry after a deep link's initial page fails", async () => {
+    const target = conversation[0];
+    window.location.hash = `#/timeline/${target.id}`;
+    const invoke = nativeFixture([target], { failFirstPageOnce: true });
+    render(<App />);
+    const retry = await screen.findByText("Retry", { selector: "button" });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "list_events")).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(document.activeElement?.closest("[data-event-id]")?.getAttribute("data-event-id")).toBe(target.id);
+    });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "list_events")).toHaveLength(2);
+  });
+
+  it.each(["command palette", "queue notice"])("reloads an interrupted same-URL jump from the %s", { timeout: 15_000 }, async (source) => {
+    const target = conversation[0];
+    const gate = pausedPage();
+    window.location.hash = `#/timeline/${target.id}`;
+    const invoke = nativeFixture(conversation, { jump: { target, gate: gate.historyGate } });
+    render(<App />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_event", { id: target.id }), { timeout: 5_000 });
+    fireEvent.wheel(screen.getByRole("feed"));
+    await act(async () => gate.resume());
+    expect(screen.queryByText("Synthetic line 1.")).toBeNull();
+
+    if (source === "command palette") {
+      fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+      fireEvent.change(await screen.findByLabelText("Search transcripts"), { target: { value: "Synthetic" } });
+      fireEvent.click(await screen.findByRole("option"));
+    } else {
+      fireEvent.click(screen.getByText("Review oldest"));
+    }
+    await waitFor(() => {
+      expect(document.querySelector(`[data-event-id="${target.id}"] [aria-expanded="true"]`)).toBeTruthy();
+    }, { timeout: 5_000 });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "get_event")).toHaveLength(2);
+  });
+
+  it("reveals and focuses a deep link inside a folded music run with bounded rendering", async () => {
+    const target = idFor(35);
+    window.location.hash = `#/timeline/${target}`;
+    nativeFixture(conversation.map((ev) => ({ ...ev, status: "empty", error: MUSIC_NOTE })));
+    render(<App />);
+    await waitFor(() => {
+      expect(document.activeElement?.closest("[data-event-id]")?.getAttribute("data-event-id")).toBe(target);
+    }, { timeout: 5_000 });
+    expect(document.querySelectorAll("[data-event-id]").length).toBeLessThan(30);
+    fireEvent.keyDown(document.body, { key: "j" });
+    await waitFor(() => {
+      expect(document.activeElement?.closest("[data-event-id]")?.getAttribute("data-event-id")).toBe(idFor(36));
+    });
+    fireEvent.keyDown(document.body, { key: "End" });
+    await waitFor(() => expect(document.querySelector(`[data-event-id="${idFor(210)}"]`)).toBeTruthy());
+    expect(document.querySelector(`[data-event-id="${target}"]`)).toBeNull();
+  });
+
+  it("leaves focus alone if the user scrolls before a revealed row mounts", async () => {
+    nativeFixture(conversation.slice(0, 100));
+    render(<App />);
+    await screen.findByText("Synthetic line 100.", {}, { timeout: 5_000 });
+    const feed = screen.getByRole("feed");
+    expect(screen.queryByText("Synthetic line 10.")).toBeNull();
+    // Inject wheel input between the jump's scroll command and the scroll event
+    // that commits the new virtual window.
+    const scroll = feed.scrollTo.bind(feed);
+    let interrupted = false;
+    feed.scrollTo = (opts) => {
+      if (typeof opts !== "object") return;
+      if (!interrupted && (opts.top ?? Infinity) < 1000) {
+        interrupted = true;
+        feed.dispatchEvent(new Event("wheel", { bubbles: true }));
+      }
+      scroll(opts);
+    };
+    window.location.hash = `#/timeline/${idFor(10)}`;
+    const line = await screen.findByText("Synthetic line 10.", {}, { timeout: 5_000 });
+    expect(interrupted).toBe(true);
+    expect(line.closest("[data-event-id]")?.contains(document.activeElement)).toBe(false);
+  });
+
+  it("copies from a mounted conversation header", async () => {
+    nativeFixture(conversation.slice(0, 3));
+    render(<App />);
+    fireEvent.click(await screen.findByText("Copy conversation", { selector: "button" }));
+    expect(clipboard.writeText.mock.calls[0][0].split("\n")).toHaveLength(3);
+  });
+
   it("copies a whole conversation beyond the visible page, preserving equal timestamp rows", { timeout: 15_000 }, async () => {
     const nextDay = new Date(startOfDay(now));
     nextDay.setDate(nextDay.getDate() + 1);
     const invoke = nativeFixture([recording(998, now - 40 * MINUTE), ...conversation, recording(999, nextDay.getTime())]);
     render(<App />);
-    const row = (await screen.findByText("Synthetic line 210.")).closest("section")!;
+    const row = await screen.findByText("Synthetic line 210.");
     expect(screen.queryByText("Synthetic line 1.")).toBeNull();
-    fireEvent.click(within(row).getByText("Copy conversation", { selector: "button" }));
+    expect(document.querySelectorAll("[data-event-id]").length).toBeLessThan(30);
+    // The conversation header itself is outside the mounted window.
+    fireEvent.click(row);
+    fireEvent.click(screen.getByText("Copy selected conversation", { selector: "button" }));
     expect(clipboard.write).not.toHaveBeenCalled();
     expect(clipboard.writeText).not.toHaveBeenCalled();
     await commitPreparedCopy();
@@ -217,6 +346,43 @@ describe("transcript copy from the desktop routes", () => {
     fireEvent.click(await screen.findByText("Copy latest conversation", { selector: "button" }));
     await screen.findByText("Couldn't read the transcript history. Try copying again.");
     expect(clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it("retires prepared text when a local event is deleted", async () => {
+    const invoke = nativeFixture(conversation);
+    render(<App />);
+    const line = await screen.findByText("Synthetic line 210.");
+    fireEvent.click(screen.getByText("Copy last 30 min", { selector: "button" }));
+    await screen.findByText("Copy prepared transcript", { selector: "button" });
+    fireEvent.click(line);
+    fireEvent.click(await screen.findByText("Delete", { selector: "button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete event" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("delete_event", { id: idFor(210) }));
+    await waitFor(() => expect(screen.queryByText("Synthetic line 210.")).toBeNull());
+    expect(screen.queryByText("Copy prepared transcript")).toBeNull();
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it.each(["prepared", "pending"])("retires a %s copy after a shared recording is deleted", async (state) => {
+    window.location.hash = "#/library";
+    const gate = pausedPage();
+    const invoke = nativeFixture(conversation.slice(0, 2), state === "pending" ? gate : {});
+    render(<App />);
+    const line = await screen.findByText("Synthetic line 2.");
+    fireEvent.click(screen.getByText("Copy last 30 min", { selector: "button" }));
+    await screen.findByText(state === "pending" ? "Preparing transcript…" : "Copy prepared transcript");
+    fireEvent.click(within(line.closest("article")!).getByRole("button", { name: "Delete shared copy" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete shared recording?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete shared copy" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("library_delete", { id: idFor(2) }));
+    await waitFor(() => expect(screen.queryByText("Synthetic line 2.")).toBeNull());
+    await act(async () => gate.resume());
+    expect(screen.queryByText("Copy prepared transcript")).toBeNull();
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Copy last 30 min", { selector: "button" }));
+    await commitPreparedCopy();
+    expect(clipboard.writeText.mock.calls[0][0]).toContain("Synthetic line 1.");
+    expect(clipboard.writeText.mock.calls[0][0]).not.toContain("Synthetic line 2.");
   });
 
   it.each(["Cancel", "Escape", "Close"])("retires a custom range read when dismissed via %s", async (method) => {

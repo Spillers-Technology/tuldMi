@@ -1,10 +1,14 @@
-"""Check native backend feature routing without compiling either target's SDK code."""
+"""Check native backend feature routing without compiling any target's SDK code."""
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
 
-for target, backend in [('x86_64-pc-windows-msvc', 'vulkan'), ('aarch64-apple-darwin', 'metal')]:
+for target, backend in [
+    ('x86_64-pc-windows-msvc', 'vulkan'),
+    ('aarch64-apple-darwin', 'metal'),
+    ('x86_64-unknown-linux-gnu', 'vulkan'),
+]:
     for gpu in (True, False):
         command = ['cargo', 'tree', '--locked', '--target', target,
                    '-p', 'tuldmi', '-e', 'features', '--prefix', 'none', '-i', 'whisper-rs-sys']

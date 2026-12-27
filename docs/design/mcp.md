@@ -53,9 +53,10 @@ words** (Remote). Therefore:
 6. Results carry time and source (Me/Remote) so an agent can cite them. Transcript text is never
    logged.
 
-What it does not protect: an assistant that can read files or run commands (Claude Code and
-other coding agents usually can) can open the data folder directly, whatever these settings say;
-the database is not encrypted (PRIVACY.md). The docs say so plainly.
+The helper opens the same keyed SQLCipher store read-only and applies sharing rules before
+requesting authenticated audio by event ID. It cannot provision keys or migrate history.
+These controls apply to MCP. Other software running as the user may be able to request the OS
+keys independently. See [Privacy](../PRIVACY.md#local-encryption).
 
 ## Settings (`Settings.mcp`, stored with the other settings)
 

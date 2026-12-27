@@ -1,6 +1,6 @@
 # tuldMi
 
-[Product site](https://spillerstech.us/tuldMi/) · [Guide](https://spillerstech.us/tuldMi/guide.html)
+[Product site](https://spillerstech.us/tuldMi/) · [Guide](https://spillerstech.us/tuldMi/guide.html) · [Phone Link downloads](https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227)
 
 **Your conversations, remembered.**
 
@@ -57,6 +57,10 @@ offloads queued speech to OpenAI or your own authenticated service.
   days unless you widen it; the other side of calls and audio are separate opt-ins. See
   [docs/mcp.md](docs/mcp.md).
 
+The desktop timeline measures rows as they come into view. It keeps a small buffer above
+and below the viewport, even inside a single long conversation. Shift+J/K still selects
+across the full range, including rows outside the window.
+
 ## Shared library
 
 Sign in to the same homelab account on both laptops and enable shared storage in Transcription settings. The shared timeline combines speech by capture time and laptop, with transcript search and audio playback. Each laptop controls its local audio cache and the homelab sets retention for shared copies. [Setup and storage](docs/SERVER.md).
@@ -67,39 +71,50 @@ No telemetry or cloud dependency. Local mode only downloads models you explicitl
 verified by SHA-256. Opt-in server mode uploads queued and future speech to your configured
 service using an OpenAI API key or Authentik sign-in for your own server; see
 [cloud setup and costs](docs/CLOUD-COSTS.md) and [server setup](docs/SERVER.md). Recording conversations is
-regulated — you are responsible for consent laws and workplace policy. Full details, including
-what is **not** yet protected (no encryption at rest): [docs/PRIVACY.md](docs/PRIVACY.md).
+regulated — you are responsible for consent laws and workplace policy. Desktop 0.8.0 encrypts the library and
+retained audio with keys protected by Windows DPAPI, macOS Keychain or Linux Secret Service. The Android alpha
+protects visits with Android Keystore. Read [how upgrades, key loss and exports work](docs/PRIVACY.md#local-encryption)
+before moving a library.
 
 ## Platforms
+
+The [Android alpha](mobile/README.md) records conversations with your phone’s microphone.
+Download the English model once to transcribe, search and replay visits offline.
 
 | Platform | Status |
 |---|---|
 | Windows 11 x64 | **Supported** — mic + WASAPI loopback (verified) |
 | Windows 10 x64 | **Unverified** — built for it, not yet tested on it |
-| macOS 15.4+ Apple Silicon | **Preview** — mic (Core Audio) + system audio (Core Audio process tap); ad-hoc signed, not notarized |
-| Linux | Not yet — needs a PipeWire provider |
+| Android 10+ ARM64 | [0.4.0 signed APK](https://spillerstech.us/tuldMi/android.html) |
+| iPhone, iOS 17+ | [0.2.0 build 6](https://spillerstech.us/tuldMi/phone-link.html#iphone) requires signing in Xcode |
+| macOS 15.4+ Intel and Apple Silicon | **Preview** — mic (Core Audio) + system audio (Core Audio process tap); ad-hoc signed, not notarized |
+| Linux, Debian 12 x64 | [Source preview](docs/INSTALL.md#linux) — microphone and output monitor via PipeWire-Pulse or PulseAudio, Vulkan transcription with CPU fallback |
 
 ## Install
 
 **Windows:** download `tuldMi_<version>_x64-setup.exe` from the
-[latest release](https://github.com/Spillers-Technology/tuldMi/releases/latest) and run it (per-user install,
+[Windows release](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.6.0) and run it (per-user install,
 no admin rights needed). The installer, the app and the uninstaller are Authenticode-signed
 (`CN=Joseph Spillers`, Azure Artifact Signing, RFC 3161 timestamped). As a new publisher, SmartScreen
 may still show a reputation prompt for the first downloads. Verify a download with
 `Get-AuthenticodeSignature` and the published `.sha256`.
 
-**macOS (Apple Silicon, 15.4+):** download `tuldMi_<version>_aarch64.dmg` and drag tuldMi to
+**macOS (Intel and Apple Silicon, 15.4+):** [Back up your library](docs/PRIVACY.md#upgrading-and-keeping-access) before upgrading. Unzip the [universal Mac build](https://spillerstech.us/tuldMi/phone-link.html#mac) and drag tuldMi to
 Applications. It is ad-hoc signed but **not notarized** yet, so macOS blocks the first open: open
 it once, then choose *Open Anyway* in System Settings → Privacy & Security. Check the download
 against the published `.sha256` (`shasum -a 256 -c`). Details: [docs/INSTALL.md](docs/INSTALL.md).
 
+**Linux (Debian 12 x64)** users can [build a preview Debian package](docs/INSTALL.md#linux).
+It uses Vulkan on compatible GPUs. A CPU-only build is available. Minimize to keep
+recording. Closing the window quits the app.
+
 ## Develop
 
 Requirements: Rust stable, Node 22+, and a C/C++ toolchain with CMake and libclang (Windows:
-Visual Studio Build Tools + LLVM; macOS: Xcode command line tools + CMake). See
+Visual Studio Build Tools + LLVM + Perl for vendored OpenSSL, macOS: Xcode command line tools + CMake). See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The Windows app now enables Vulkan acceleration by default. Windows GPU builds also require the Vulkan
+The Windows app and Linux preview enable Vulkan acceleration by default. Windows GPU builds also require the Vulkan
 SDK and Ninja; see [GPU setup and measured performance](docs/GPU.md). A CPU-only build remains
 available. Mac builds select Metal automatically. Optional OpenAI key setup and eight-hour cost math: [cloud transcription](docs/CLOUD-COSTS.md).
 
@@ -117,22 +132,16 @@ Models and licenses: [docs/MODELS.md](docs/MODELS.md) · Releasing: [docs/RELEAS
 
 ## Current limitations
 
-- macOS is a preview: Apple Silicon and macOS 15.4+ only, not notarized, and because each build
+- The macOS preview requires macOS 15.4+ and lacks notarization. Because each build
   is ad-hoc signed macOS asks for microphone and system-audio permission again after an update.
   If permission is denied, macOS delivers silence rather than an error.
-- No Linux build yet.
 - Remote speaker separation is per conversation: tuldMi doesn't recognize the same person across
   meetings (nothing about their voice is kept). Someone who only says a few short words stays
   "Remote", and voices that sound alike, crosstalk, or heavily compressed calls can be mixed up.
   Your own microphone is never split, so people in the room with you are all "Me".
-- No encryption at rest (database and audio are protected by your OS account / disk
-  encryption only).
 - Windows GPU builds require a Vulkan-capable driver and its loader; Macs use Metal. A separate CPU build is available.
   First inference can include substantial shader warmup; sustained capture capacity still needs
   validation on your workload. See [GPU measurements](docs/GPU.md).
-- Physically unplugging a device and switching the default device are handled in code and in
-  tests with a simulated device, but have not yet been exercised on real hardware.
-- No timeline virtualization yet — very long histories (many thousands of events) will get heavy.
 
 ## License
 

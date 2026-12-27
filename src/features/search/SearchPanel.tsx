@@ -4,8 +4,7 @@ import type { KeyboardEvent, RefObject } from "react";
 import type { SearchHit, SearchQuery, Source } from "../../lib/ipc/types";
 import { splitSnippet } from "../../lib/snippet";
 import { DAY, clock, dayKey, dayLabel, relativeAgo, startOfDay } from "../../lib/time";
-import { navigate } from "../../lib/router";
-import { useSearch, useStore } from "../../state/hooks";
+import { useSearch } from "../../state/hooks";
 import { useUi } from "../../state/ui";
 import { Segmented } from "../../components/ui/controls";
 
@@ -63,13 +62,10 @@ export function Highlighted({ snippet }: { snippet: string }) {
 }
 
 export function useOpenHit() {
-  const store = useStore();
   const ui = useUi();
-  return async (hit: SearchHit) => {
+  return (hit: SearchHit) => {
     ui.setPaletteOpen(false);
-    navigate("/timeline");
-    const ev = await store.ensureLoaded(hit.eventId);
-    if (ev) requestAnimationFrame(() => ui.jumpTo(ev.id));
+    ui.openEvent(hit.eventId);
   };
 }
 
@@ -101,7 +97,7 @@ export function SearchPanel({ filters, onFilters, variant, inputRef }: Props) {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => Math.max(0, a - 1));
-    } else if (e.key === "Enter" && hits[active]) {
+    } else if (e.key === "Enter" && settled && hits[active]) {
       e.preventDefault();
       void open(hits[active]);
     }
@@ -109,10 +105,15 @@ export function SearchPanel({ filters, onFilters, variant, inputRef }: Props) {
 
   const groups = useMemo(() => {
     const out: { key: string; at: number; items: { hit: SearchHit; index: number }[] }[] = [];
+    const groups = new Map<string, (typeof out)[number]>();
     hits.forEach((hit, index) => {
       const k = dayKey(hit.at);
-      let g = out.find((x) => x.key === k);
-      if (!g) out.push((g = { key: k, at: startOfDay(hit.at), items: [] }));
+      let g = groups.get(k);
+      if (!g) {
+        g = { key: k, at: startOfDay(hit.at), items: [] };
+        groups.set(k, g);
+        out.push(g);
+      }
       g.items.push({ hit, index });
     });
     return out;
@@ -201,7 +202,7 @@ export function SearchPanel({ filters, onFilters, variant, inputRef }: Props) {
               <span className="ml-2 font-normal normal-case tracking-normal">{dayLabel(g.at).title === "Today" || dayLabel(g.at).title === "Yesterday" ? "" : dayLabel(g.at).detail}</span>
             </div>
             {g.items.map(({ hit, index }) => (
-              <HitRow key={hit.segmentId} hit={hit} index={index} active={index === active} onHover={() => setActive(index)} onOpen={() => void open(hit)} page={page} />
+              <HitRow key={hit.segmentId} hit={hit} index={index} active={index === active} onHover={() => setActive(index)} onOpen={() => { if (settled) open(hit); }} page={page} />
             ))}
           </div>
         ))}
@@ -232,7 +233,7 @@ function DateInput({ label, value, onChange }: { label: string; value: string; o
 }
 
 function HitRow({ hit, index, active, onHover, onOpen, page }: { hit: SearchHit; index: number; active: boolean; onHover: () => void; onOpen: () => void; page: boolean }) {
-  const me = hit.source === "mic";
+  const me = hit.source === "mic" && !hit.mixed;
   return (
     <div
       id={`hit-${index}`}
@@ -245,7 +246,7 @@ function HitRow({ hit, index, active, onHover, onOpen, page }: { hit: SearchHit;
     >
       <span className="flex items-center gap-1.5 text-xs font-semibold">
         <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${me ? "bg-me" : "bg-remote"}`} />
-        <span className={me ? "text-me-text" : "text-remote-text"}>{me ? "Me" : (hit.speaker ?? "Remote")}</span>
+        <span className={me ? "text-me-text" : "text-remote-text"}>{me ? "Me" : (hit.speaker ?? (hit.mixed ? "Conversation" : "Remote"))}</span>
       </span>
       <p className={`min-w-0 text-base leading-[21px] text-muted ${page ? "" : "truncate"}`}>
         <Highlighted snippet={hit.snippet} />

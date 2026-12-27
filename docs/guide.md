@@ -4,7 +4,7 @@ title: tuldMi documentation
 
 # tuldMi documentation
 
-tuldMi is a local-first ambient audio memory for Windows and (preview) macOS on Apple Silicon. It listens to the microphone and system
+tuldMi is a local-first ambient audio memory for Windows and (preview) macOS on Intel and Apple Silicon. It listens to the microphone and system
 audio you allow, keeps only the speech, transcribes it on your computer, and gives you a
 searchable, playable timeline of what was said.
 
@@ -14,7 +14,7 @@ searchable, playable timeline of what was said.
 - [Mac Phone Link and iPhone developer archive](phone-link.html).
 - [Install and first run](INSTALL.md): download, verify the signature, and the seven-step setup.
 - [Privacy](PRIVACY.md): what is captured, where it is stored, what never leaves your computer,
-  and what v0.1 does not protect yet.
+  and how to back up your library before upgrading.
 - [Models and licenses](MODELS.md): the bundled voice-activity model and the transcription models
   you can download, with sizes, languages and SHA-256 hashes.
 

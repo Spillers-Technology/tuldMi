@@ -9,8 +9,8 @@
 //!   `SpeechDetector` -> `Segmenter`; finished segments go to a bounded writer queue.
 //!   Levels are batched to ~30 Hz. Writer backpressure stops draining capture audio;
 //!   capture callbacks then drop and count buffers while controls remain responsive.
-//! - `tuldmi-write`: encodes (`encode::write_ogg_opus` to
-//!   `audio/YYYY/MM/DD/<event-uuid>.ogg`), inserts (`Store::insert_event`), announces
+//! - `tuldmi-write`: encodes in memory, encrypts to
+//!   `audio/YYYY/MM/DD/<event-uuid>.ogg`, inserts (`Store::insert_event_with_id`), announces
 //!   (`EventUpserted`), and wakes the transcription worker.
 //! - `tuldmi-asr`: loops `Store::next_job`; lazily loads the configured model; decodes the
 //!   event's audio; transcribes; `save_transcript`; applies `DeleteAfterTranscription`; emits
@@ -81,6 +81,9 @@ pub enum ExportFormat {
 
 #[path = "runtime.rs"]
 mod runtime;
+#[path = "phone_import.rs"]
+mod phone_import;
+pub use phone_import::{LegacyVisitReceipt, PhoneClip, PhoneReceipt};
 #[path = "separation.rs"]
 mod separation;
 use crate::dispatch::Dispatcher;
@@ -138,7 +141,6 @@ impl Engine {
         sweep_partial_downloads(&store.data_dir().join("models"));
         store.recover_interrupted_jobs()?;
         store.close_dangling_sessions()?;
-        recover_audio_names(&store)?;
         for path in store.orphan_audio_files()? {
             unlink(&path)?;
         }
@@ -240,7 +242,6 @@ impl Engine {
         self.shared.settings.lock().clone()
     }
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
-        let _guard = self.transitions.lock();
         if let Some(config) = &settings.remote_transcription {
             crate::transcribe::remote::validate(config)?;
         }
@@ -255,6 +256,10 @@ impl Engine {
         {
             return Err(Error::Other("invalid VAD settings".into()));
         }
+        // Wait for refresh/device-flow I/O before taking the transition lock, so
+        // a slow identity server cannot stall Pause or another audio transition.
+        let mut remote_auth = self.shared.remote_auth.lock();
+        let _guard = self.transitions.lock();
         let (previous_retention, previous_speakers, previous_music) = {
             let current = self.shared.settings.lock();
             (
@@ -263,7 +268,16 @@ impl Engine {
                 current.music_rejection,
             )
         };
+        // Serialize changes with token refresh and the final upload authorization.
+        // Uploads authorized before this lock are already in flight; no stale
+        // provider can pass authorization after this update returns.
         self.shared.store.save_settings(&settings)?;
+        remote_auth.select_config(settings.remote_transcription.as_ref());
+        remote_auth.settings_changed();
+        // Publish only the destination here. Music and speaker switches must
+        // remain atomic with their generation counters under persist_gate.
+        self.shared.settings.lock().remote_transcription = settings.remote_transcription.clone();
+        drop(remote_auth);
         if previous_speakers != settings.speakers_enabled
             || previous_music != settings.music_rejection
         {
@@ -308,6 +322,10 @@ impl Engine {
     }
     pub fn store(&self) -> Arc<Store> {
         self.shared.store.clone()
+    }
+
+    pub fn playback_audio(&self, id: Uuid) -> Result<Vec<u8>> {
+        self.shared.store.playback_audio(id)
     }
 
     pub fn begin_remote_sign_in(&self) -> Result<crate::transcribe::remote::DeviceLogin> {
@@ -543,7 +561,9 @@ impl Engine {
                     text.push_str(&format!("\n## {next}\n\n"));
                     day = next;
                 }
-                let label = if event.source == Source::Mic {
+                let label = if event.mixed {
+                    "Conversation"
+                } else if event.source == Source::Mic {
                     "Me"
                 } else {
                     "Remote"
