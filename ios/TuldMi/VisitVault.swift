@@ -95,6 +95,12 @@ final class VisitVault {
         let folders = try manager.contentsOfDirectory(atPath: root.path)
         return try folders.compactMap { folder in
             guard let id = UUID(uuidString: folder) else { return nil }
+            let path = directory(id)
+            if !manager.fileExists(atPath: path.appendingPathComponent("visit").path),
+               try manager.contentsOfDirectory(atPath: path.path).isEmpty {
+                try manager.removeItem(at: path)
+                return nil
+            }
             var visit = try JSONDecoder().decode(PhoneVisit.self, from: read(id, name: "visit"))
             guard visit.transferId == id else { throw VisitFailure.invalid }
             if visit.endedAt == nil {

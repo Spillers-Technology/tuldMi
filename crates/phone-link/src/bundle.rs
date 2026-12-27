@@ -77,7 +77,7 @@ impl Visit {
 
 mod base64_audio {
     use super::*;
-    use serde::{Deserializer, Serializer, de::Error};
+    use serde::{Deserializer, Serializer, de::{Error, Visitor}};
 
     pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         let encoded = Zeroizing::new(STANDARD.encode(bytes));
@@ -85,10 +85,23 @@ mod base64_audio {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Zeroizing<Vec<u8>>, D::Error> {
-        let encoded = <&str>::deserialize(deserializer)?;
-        if encoded.len() > (256 * 1024_usize).div_ceil(3) * 4 {
-            return Err(D::Error::custom("Opus clip exceeds the transfer limit"));
+        struct AudioVisitor;
+
+        impl Visitor<'_> for AudioVisitor {
+            type Value = Zeroizing<Vec<u8>>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a base64 Opus clip")
+            }
+
+            fn visit_str<E: Error>(self, encoded: &str) -> Result<Self::Value, E> {
+                if encoded.len() > (256 * 1024_usize).div_ceil(3) * 4 {
+                    return Err(E::custom("Opus clip exceeds the transfer limit"));
+                }
+                STANDARD.decode(encoded).map(Zeroizing::new).map_err(E::custom)
+            }
         }
-        STANDARD.decode(encoded).map(Zeroizing::new).map_err(D::Error::custom)
+
+        deserializer.deserialize_str(AudioVisitor)
     }
 }

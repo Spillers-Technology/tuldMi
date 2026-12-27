@@ -1246,3 +1246,27 @@ fn deletion_during_token_refresh_cancels_final_upload_authorization() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn phone_visit_jobs_are_never_dispatched_to_remote_transcription() -> Result<()> {
+    let (dir, store) = setup()?;
+    let id = Uuid::new_v4();
+    let clip = Uuid::now_v7();
+    store.insert_phone_visit(id, 1, 101, &[(clip, NewEvent {
+        session_id: id,
+        source: Source::Mic,
+        started_at: 1,
+        ended_at: 101,
+        audio: Some(audio(dir.path().join("audio/phone.ogg"))),
+    })])?;
+    assert!(store.next_job_for_backend(true)?.is_none());
+    let desktop = store.start_session(121)?;
+    let event = insert(&store, &desktop, 121, Some(audio(dir.path().join("audio/desktop.ogg"))))?;
+    let remote = store.next_job_for_backend(true)?.unwrap();
+    assert_eq!(remote.event_id, event.id);
+    assert!(store.upload_allowed(&remote)?);
+    let local = store.next_job_for_backend(false)?.unwrap();
+    assert_eq!(local.event_id, clip);
+    assert!(!store.upload_allowed(&local)?);
+    Ok(())
+}

@@ -51,6 +51,10 @@ internal fun MainActivity.scanDesktopCode(onScan: (String) -> Unit): Dialog {
 
 internal fun transferMessage(result: String): String {
     val receipt = JSONObject(result)
-    return if (receipt.optBoolean("alreadyReceived")) "This visit is already on your desktop."
-    else "Visit sent to your desktop."
+    return when {
+        receipt.optBoolean("alreadyReceived") && receipt.optInt("clips") == 0 ->
+            "The desktop received this visit previously. Its clips have since been deleted."
+        receipt.optBoolean("alreadyReceived") -> "This visit is already on your desktop."
+        else -> "Visit sent to your desktop."
+    }
 }

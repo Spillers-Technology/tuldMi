@@ -102,7 +102,9 @@ export function PhoneLink() {
           {receiving && <p>Receiving visit. Keep both apps open until the transfer finishes.</p>}
           {status?.state === "received" && (
             <p>{status.receipt.alreadyReceived
-              ? "This visit is already in your library."
+              ? status.receipt.clips === 0
+                ? "This visit was received previously. Its clips have since been deleted."
+                : "This visit is already in your library."
               : `Visit saved with ${status.receipt.clips} audio clips.`}</p>
           )}
           {status?.state === "expired" && <p>Pairing code expired. Create a fresh code to try again.</p>}

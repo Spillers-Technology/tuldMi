@@ -158,11 +158,7 @@ async fn serve(listener: TcpListener, acceptor: TlsAcceptor, inner: Arc<Inner>, 
             _ = &mut stop => return,
             _ = connection => {},
         }
-        let mut status = inner.status.lock().unwrap();
-        if matches!(*status, Status::Receiving) {
-            *status = Status::Failed { message: "The phone disconnected. Check the library before trying again.".into() };
-        }
-        if !matches!(*status, Status::Waiting) { return; }
+        if !matches!(*inner.status.lock().unwrap(), Status::Waiting) { return; }
     }
 }
 
@@ -184,6 +180,7 @@ async fn receive(req: Request<Incoming>, inner: Arc<Inner>) -> Response<Full<Byt
         if !matches!(*status, Status::Waiting) { return response(StatusCode::CONFLICT, ""); }
         *status = Status::Receiving;
     }
+    let transfer = TransferGuard(inner.clone());
     let body = time::timeout(Duration::from_secs(120), async {
         let mut incoming = Limited::new(req.into_body(), length);
         let mut bytes = Zeroizing::new(Vec::with_capacity(length));
@@ -195,10 +192,9 @@ async fn receive(req: Request<Incoming>, inner: Arc<Inner>) -> Response<Full<Byt
         (bytes.len() == length).then_some(bytes)
     }).await;
     let Ok(Some(bytes)) = body else { return fail(&inner, "The visit transfer did not finish."); };
-    let worker = inner.clone();
     match tokio::task::spawn_blocking(move || {
-        let result = Visit::decode(&bytes).map_err(str::to_owned).and_then(|visit| (worker.import)(visit));
-        *worker.status.lock().unwrap() = match &result {
+        let result = Visit::decode(&bytes).map_err(str::to_owned).and_then(|visit| (transfer.0.import)(visit));
+        *transfer.0.status.lock().unwrap() = match &result {
             Ok(receipt) => Status::Received { receipt: receipt.clone() },
             Err(message) => Status::Failed { message: message.clone() },
         };
@@ -210,6 +206,17 @@ async fn receive(req: Request<Incoming>, inner: Arc<Inner>) -> Response<Full<Byt
         }
         Ok(Err(_)) => response(StatusCode::UNPROCESSABLE_ENTITY, ""),
         Err(_) => fail(&inner, "Couldn’t save the visit."),
+    }
+}
+
+struct TransferGuard(Arc<Inner>);
+
+impl Drop for TransferGuard {
+    fn drop(&mut self) {
+        let mut status = self.0.status.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*status, Status::Receiving) {
+            *status = Status::Failed { message: "The visit transfer did not finish.".into() };
+        }
     }
 }
 
@@ -286,6 +293,13 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
+
+    #[test]
+    fn reads_base64_with_json_escape_sequences() {
+        let raw = br#"{"version":1,"id":"9f644974-fa02-48e9-90bc-27e04d09fb0e","startedAtMs":123,"endedAtMs":125,"clips":[{"offsetMs":0,"durationMs":2,"opus":"\/w=="}]}"#;
+        let visit = Visit::decode(raw).unwrap();
+        assert_eq!(visit.clips[0].opus.as_slice(), [255]);
+    }
 
     #[tokio::test]
     async fn tls_pairing_requires_the_qr_identity_and_token_and_accepts_one_visit() {

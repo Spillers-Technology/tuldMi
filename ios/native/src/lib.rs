@@ -125,8 +125,13 @@ unsafe extern "C" fn tuldmi_send_visit(
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()
             .map_err(|_| "Couldn’t start secure transfer.")?;
         let receipt = runtime.block_on(tuldmi_phone_link::send(code, &visit))?;
-        Ok(if receipt.already_received { "This visit is already on your desktop." }
-            else { "Visit sent to your desktop." }.into())
+        Ok(if receipt.already_received && receipt.clips == 0 {
+            "The desktop received this visit previously. Its clips have since been deleted."
+        } else if receipt.already_received {
+            "This visit is already on your desktop."
+        } else {
+            "Visit sent to your desktop."
+        }.into())
     }));
     let (ok, text) = match result {
         Ok(Ok(text)) => (true, text),

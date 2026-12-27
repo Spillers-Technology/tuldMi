@@ -327,8 +327,8 @@ impl Store {
             "SELECT (SELECT COUNT(*) FROM audio_events WHERE session_id = s.id)
              FROM sessions s WHERE id = ?1 AND local_only = 1",
             [id.to_string()],
-            |row| row.get(0),
-        ).optional()?)
+            |row| row.get::<_, u32>(0),
+        ).optional()?.map(|count| count as usize))
     }
 
     pub(crate) fn insert_phone_visit(
