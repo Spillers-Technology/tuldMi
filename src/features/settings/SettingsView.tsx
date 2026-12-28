@@ -1,4 +1,5 @@
-import { AudioLines, HardDrive, Info, Keyboard, Languages, Palette, Power, QrCode, ShieldCheck, SlidersHorizontal, Timer } from "lucide-react";
+import { AudioLines, HardDrive, Info, Keyboard, Languages, Palette, Power, QrCode, RefreshCw, ShieldCheck, SlidersHorizontal, Timer } from "lucide-react";
+import { UpdatesSection } from "./Updates";
 import { PhoneLink } from "./PhoneLink";
 import type { ReactNode } from "react";
 import { navigate } from "../../lib/router";
@@ -27,6 +28,7 @@ const SECTIONS: { id: string; label: string; icon: ReactNode; render: () => Reac
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={15} />, render: () => <ShortcutsSection /> },
   { id: "startup", label: "Startup", icon: <Power size={15} />, render: () => <StartupSection /> },
   { id: "storage", label: "Storage", icon: <HardDrive size={15} />, render: () => <StorageSection /> },
+  { id: "updates", label: "Updates", icon: <RefreshCw size={15} />, render: () => <UpdatesSection /> },
   { id: "about", label: "About", icon: <Info size={15} />, render: () => <AboutSection /> },
 ];
 

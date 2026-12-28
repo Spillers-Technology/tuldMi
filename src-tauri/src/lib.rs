@@ -4,6 +4,7 @@
 mod commands;
 mod events;
 mod phone_link;
+mod updates;
 #[cfg(not(target_os = "linux"))]
 mod icons;
 #[cfg(not(target_os = "linux"))]
@@ -92,6 +93,7 @@ pub fn run() {
         .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            updates::open_update_guide,
             phone_link::start_phone_link,
             phone_link::phone_link_status,
             phone_link::cancel_phone_link,
