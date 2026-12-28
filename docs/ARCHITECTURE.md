@@ -185,7 +185,7 @@ in the WebView, and WebKit plays Ogg Opus only from macOS 15.4.
 
 ## Local conversation replay
 
-In the optional Intel Mac preview, a compatible rsRewind can start the marked macOS bundle's `local-replay-v1` dispatch
+In the optional Mac preview, a compatible rsRewind can start the marked macOS bundle's `local-replay-v1` dispatch
 using inherited stdio. The dispatch runs before Tauri, opens the existing library
 read-only, and checks its dedicated access setting on each read. The protocol carries
 bounded text windows and search results with absolute milliseconds. Playback

@@ -15,7 +15,7 @@ searchable, playable timeline of what was said.
 - [Install and first run](INSTALL.md): download, verify the signature, and the seven-step setup.
 - [Privacy](PRIVACY.md): what is captured, where it is stored, what never leaves your computer,
   and how to back up your library before upgrading.
-- [Replay a conversation beside rsRewind](replay.md) with the optional Intel Mac preview. Follow the synthetic support call and check both preview builds. The 0.8.0 downloads lack this feature.
+- [Replay a conversation beside rsRewind](replay.md) with the optional preview for Apple Silicon and Intel Macs. Follow the synthetic support call and check both preview builds. The 0.8.0 downloads lack this feature.
 - [Desktop updates](updates.md): current manual install guidance and signing limits.
 - [Models and licenses](MODELS.md): the bundled voice-activity model and the transcription models
   you can download, with sizes, languages and SHA-256 hashes.

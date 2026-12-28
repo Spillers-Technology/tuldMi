@@ -52,7 +52,7 @@ Settings → Privacy & data → *Open data folder* takes you there.
   request the local keys or read an unlocked session outside MCP. Give that access only to
   software you trust. Details in [the assistant guide](mcp.md).
 
-- **Local replay with rsRewind is off by default in the 0.9.0 Intel Mac preview.** The published 0.8.0 release lacks this feature. When you allow local replay in Privacy & data,
+- **Local replay with rsRewind is off by default in the 0.9.0 Mac preview.** The published 0.8.0 release lacks this feature. When you allow local replay in Privacy & data,
   a compatible rsRewind can display local transcript text, including remote speakers and imports.
   Other programs running under the same login can request text while the permission is enabled.
   The apps use an inherited pipe on the same Mac. Audio stays in the tuldMi player. Screen recorders
