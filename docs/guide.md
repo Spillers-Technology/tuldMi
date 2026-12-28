@@ -15,6 +15,9 @@ searchable, playable timeline of what was said.
 - [Install and first run](INSTALL.md): download, verify the signature, and the seven-step setup.
 - [Privacy](PRIVACY.md): what is captured, where it is stored, what never leaves your computer,
   and how to back up your library before upgrading.
+- [Replay a conversation beside rsRewind](replay.md): opt-in local transcript viewing in the
+  compatible macOS candidate preview. This is not included in tuldMi 0.8.0.
+- [Desktop updates](updates.md): current manual install guidance and signing limits.
 - [Models and licenses](MODELS.md): the bundled voice-activity model and the transcription models
   you can download, with sizes, languages and SHA-256 hashes.
 
