@@ -104,7 +104,7 @@ Design choices that matter for a long-lived memory database:
 The engine provisions two independent 256-bit keys per desktop library. The macOS login
 Keychain holds the secret under a random account ID. Windows uses current-user DPAPI. Linux
 uses the desktop Secret Service. Startup serializes provisioning with
-`tuldmi.lock`. Read-only MCP opens require completed provisioning. Both paths check SQLCipher
+`tuldmi.lock`. Read-only MCP and local replay opens require completed provisioning. Both paths check SQLCipher
 availability and read the schema with the key before serving queries. Temporary tables stay in memory.
 
 Legacy upgrades checkpoint the WAL, take an exclusive SQLite lock, run
@@ -182,3 +182,12 @@ in the WebView, and WebKit plays Ogg Opus only from macOS 15.4.
   capture → VAD → segment → Opus + SQLite, monitoring stores nothing, shutdown flushes, device
   loss recovers, export; Silero on real speech; Whisper on real speech (opt-in, needs weights).
 - Frontend: Vitest unit tests + headless-Edge screenshots of every surface (`docs/screenshots/`).
+
+## Local conversation replay
+
+In the optional Intel Mac preview, a compatible rsRewind can start the marked macOS bundle's `local-replay-v1` dispatch
+using inherited stdio. The dispatch runs before Tauri, opens the existing library
+read-only, and checks its dedicated access setting on each read. The protocol carries
+bounded text windows and search results with absolute milliseconds. Playback
+navigation checks the opt-in, and a cold replay launch suppresses capture autostart.
+[Replay guide](replay.md)

@@ -6,7 +6,7 @@ title: Using tuldMi from an AI assistant (MCP)
 
 **Use the command shown in Settings for your installed version.** The 0.8.0 downloads
 use the separate `tuldmi-mcp` helper. The single-executable examples below apply to
-newer builds with the built-in `tuldmi mcp` command.
+the 0.9.0 Intel Mac preview and newer builds with the built-in `tuldmi mcp` command.
 
 Ask an assistant “What did Dana say about the deadline on Tuesday's call?” or “Where did
 I promise to send the deck?” It can search and read transcripts through the
@@ -108,6 +108,11 @@ times use this computer's time zone. The `me` source includes single-input phone
 The `remote` source is what the computer played. With both sources enabled, omit the
 source filter to include mixed phone conversations labelled `conversation`.
 Transcripts are machine-made and can contain mistakes.
+
+The Intel Mac replay preview preserves existing time strings in structured results. Event and conversation ranges add
+`started_ms` and `ended_ms`, search hits add `at_ms`, and event segments add `at_ms` and
+`ended_ms`. These are signed Unix milliseconds for joining with screen history. [Local replay](replay.md)
+uses a separate access switch.
 
 If tuldMi isn't running, `pause_recording` says so; the launched copy exits at once without recording
 or showing anything.
