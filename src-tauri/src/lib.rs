@@ -367,7 +367,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     if let Err(e) = register_shortcut(app, None, &settings.pause_shortcut) {
         tracing::warn!(error = %e, "pause shortcut not registered");
     }
-    if let Err(e) = sync_autostart(app, settings.launch_at_login) {
+    if replay.is_none()
+        && let Err(e) = sync_autostart(app, settings.launch_at_login)
+    {
         tracing::warn!(error = %e, "launch-at-login not applied");
     }
 
