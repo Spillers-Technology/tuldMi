@@ -4,7 +4,22 @@ title: Replay a conversation alongside rsRewind
 
 # Replay a conversation alongside rsRewind
 
-> **Preview:** This opt-in integration is for compatible macOS candidate builds. It is not included in the published tuldMi 0.8.0 release. Keep both compatible apps in Applications or your account's Applications folder. tuldMi remains the owner of your conversation history. You can use either app on its own.
+> **Intel Mac preview · macOS 15.4 or later.** This feature requires tuldMi 0.9.0 and rsRewind 0.3.0 with local replay support. The universal Mac ZIP for tuldMi 0.8.0 lacks this feature. Both products work independently.
+
+## Check the matching builds
+
+Look for these exact preview tags on the two official release pages.
+
+| Product | Preview tag |
+| --- | --- |
+| [tuldMi releases](https://github.com/Spillers-Technology/tuldMi/releases) | `intel-preview-0.9.0-20261228` |
+| [rsRewind releases](https://github.com/spilloid/rsRewind/releases) | `intel-preview-0.3.0-20261228` |
+
+If either release or its matching checksum is missing, keep your existing apps and wait for both builds. Before upgrading, quit both apps and connected assistants and [back up your closed library](PRIVACY.md#upgrading-and-keeping-access). Verify each download against its own checksum. These builds use ad hoc signing and lack notarization. macOS may request recording permissions or Keychain access again.
+
+## Connect
+
+Keep both compatible app bundles in Applications or your account's Applications folder. Test with disposable data first. tuldMi keeps your recordings and handles playback.
 
 1. In tuldMi, open **Settings → Privacy & data → Local replay** and turn on **Show my conversations in rsRewind**.
 2. In rsRewind, expand **Conversation** and choose **Connect tuldMi**. The **Conversations** search scope searches transcripts. **All** adds screen text results. Choosing a turn moves the screen timeline to that moment.

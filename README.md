@@ -67,7 +67,8 @@ Sign in to the same homelab account on both laptops and enable shared storage in
 
 ## Privacy
 
-The macOS preview can link conversations to rsRewind through a separate local opt-in. The
+The 0.9.0 Intel Mac preview can link conversations to the rsRewind 0.3.0 Intel preview
+through a separate local opt-in. The
 [replay guide](docs/replay.md) covers compatibility, navigation and disconnecting.
 
 No telemetry or cloud dependency. Local mode only downloads models you explicitly choose,
@@ -94,6 +95,9 @@ Download the English model once to transcribe, search and replay visits offline.
 | Linux, Debian 12 x64 | [Source preview](docs/INSTALL.md#linux) — microphone and output monitor via PipeWire-Pulse or PulseAudio, Vulkan transcription with CPU fallback |
 
 ## Install
+
+For the **Intel Mac 0.9.0 replay preview**, check the [matching preview tags and setup](docs/replay.md).
+The Windows installers and universal Mac ZIP below are 0.8.0 and lack local replay.
 
 **Windows 11 x64 with AVX2** · [Download 0.8.0](https://github.com/Spillers-Technology/tuldMi/releases/tag/v0.8.0) and the matching SHA-256 file.
 Choose CPU if you are unsure. Vulkan requires a graphics driver with the Vulkan loader.

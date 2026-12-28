@@ -28,7 +28,7 @@ Paths below are for Windows; on macOS the folder is
 | What | Where (Windows) |
 |---|---|
 | Transcripts, settings, index | `%APPDATA%\com.spillerstech.tuldmi\tuldmi.db` |
-| Retained speech audio | `%APPDATA%\com.spillerstech.tuldmi\audio\` (encrypted Ogg Opus in the next desktop build) |
+| Retained speech audio | `%APPDATA%\com.spillerstech.tuldmi\audio\` (encrypted Ogg Opus since desktop 0.8.0) |
 | Transcription and speaker models | `%APPDATA%\com.spillerstech.tuldmi\models\` |
 | Logs | `%APPDATA%\com.spillerstech.tuldmi\logs\` — technical events only, never transcript text or audio |
 
@@ -52,12 +52,13 @@ Settings → Privacy & data → *Open data folder* takes you there.
   request the local keys or read an unlocked session outside MCP. Give that access only to
   software you trust. Details in [the assistant guide](mcp.md).
 
-- **Local replay with rsRewind, off by default, in a macOS candidate preview.** It is not part of the published tuldMi 0.8.0 release. When you allow local replay in Privacy & data,
+- **Local replay with rsRewind is off by default in the 0.9.0 Intel Mac preview.** The published 0.8.0 release lacks this feature. When you allow local replay in Privacy & data,
   a compatible rsRewind can display local transcript text, including remote speakers and imports.
   Other programs running under the same login can request text while the permission is enabled.
   The apps use an inherited pipe on the same Mac. Audio stays in the tuldMi player. Screen recorders
-  can save visible conversations as pixels. Pause capture before displaying sensitive turns. Revoke access
-  from tuldMi or disconnect from rsRewind. AI assistant access is separate. [Replay guide](replay.md)
+  can save visible conversations as pixels. Pause capture before displaying sensitive turns.
+  Disable the permission in tuldMi to revoke access for all local readers. Disconnect in
+  rsRewind to clear the current session. AI assistant access is separate. [Replay guide](replay.md)
 
 ### Optional server processing
 
@@ -122,7 +123,7 @@ people you're using tuldMi, or pause it.
 
 ## Local encryption
 
-**Desktop, next release.** The app encrypts transcripts, settings, search indexes and the
+**Desktop 0.8.0 and later.** The app encrypts transcripts, settings, search indexes and the
 recording queue in SQLCipher. It encrypts each retained audio clip separately with AES-256-GCM.
 Playback and transcription open the clip in memory. Filenames, directory dates, sizes, file
 times, downloaded models and technical logs remain visible. Older desktop releases, including

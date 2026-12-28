@@ -6,7 +6,7 @@ title: Using tuldMi from an AI assistant (MCP)
 
 **Use the command shown in Settings for your installed version.** The 0.8.0 downloads
 use the separate `tuldmi-mcp` helper. The single-executable examples below apply to
-newer builds with the built-in `tuldmi mcp` command.
+the 0.9.0 Intel Mac preview and newer builds with the built-in `tuldmi mcp` command.
 
 Ask an assistant “What did Dana say about the deadline on Tuesday's call?” or “Where did
 I promise to send the deck?” It can search and read transcripts through the

@@ -4,14 +4,35 @@ All notable changes to tuldMi are documented here. Format: [Keep a Changelog](ht
 
 ## Unreleased
 
-- Settings → Updates shows the installed version and opens desktop downloads on request.
+## 0.9.0 · Intel Mac replay preview · 2026-12-28
 
-- Add opt-in local conversation replay with a compatible macOS rsRewind preview. MCP listings
-  and segments also supply Unix millisecond timestamps alongside their existing time fields.
+For Intel Macs running macOS 15.4 or later. Pair this build with the rsRewind 0.3.0
+Intel preview for [local conversation replay](docs/replay.md). Existing Windows
+installers and the universal Mac ZIP remain on 0.8.0.
 
-- Launch the assistant server with `tuldmi mcp` from the desktop executable. After upgrading,
-  [update the command in existing assistant connections](docs/mcp.md#connect-your-assistant).
-  The speaker worker remains separate and existing privacy settings still apply.
+- Select a transcript turn to inspect screen history at that instant. Open the recording
+  in tuldMi for playback. A missing screen observation leaves a gap.
+- Local replay is off by default. Enabling it allows processes under your Mac login
+  to request transcript text, including remote speakers and phone imports. Assistant
+  access is independent. Disable local replay in tuldMi to revoke access.
+- MCP listings and segments include Unix millisecond timestamps alongside their
+  existing time fields. The installed desktop executable serves MCP via `tuldmi mcp`.
+- **Settings → Updates → Check now** opens the download page in your browser.
+  Checks and installation stay manual.
+
+### Upgrade notes
+
+Quit both apps and connected assistants. [Back up the closed library](docs/PRIVACY.md#upgrading-and-keeping-access)
+before changing builds. The preview uses ad hoc signing and lacks notarization.
+macOS may request recording permissions and Keychain access again.
+[Update existing assistant connections](docs/mcp.md#connect-your-assistant) using the command
+in Settings. The previous 0.8.0 downloads use a separate `tuldmi-mcp` helper.
+
+### Known limits
+
+Pairing requires both compatible previews. A visible transcript can appear in screen
+recordings. Pause screen capture before viewing sensitive conversations. Verify capture,
+playback and Keychain access with a disposable account before relying on the pair.
 
 ## [Phone Link downloads](https://github.com/Spillers-Technology/tuldMi/releases/tag/mobile-downloads-20261227) — 2026-12-27
 

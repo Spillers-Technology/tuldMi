@@ -231,14 +231,14 @@
             </tbody>
           </table>
         </div>
-        <p><strong>Local encryption in desktop v0.8.0.</strong> Your Mac keeps the keys in Keychain. Windows protects them with your sign-in through DPAPI. The Linux preview uses your desktop keyring. The app encrypts the database and each saved recording. The Android alpha already protects visits with Android Keystore. <a href="PRIVACY.html#local-encryption">How to upgrade and keep access</a></p>
+        <p><strong>Local encryption on desktop.</strong> Your Mac keeps the keys in Keychain. Windows protects them with your sign-in through DPAPI. The Linux preview uses your desktop keyring. The app encrypts the database and each saved recording. The Android alpha already protects visits with Android Keystore. <a href="PRIVACY.html#local-encryption">How to upgrade and keep access</a></p>
         <div class="honest">
           <span class="honest-icon" aria-hidden="true">!</span>
           <p><strong>If you connect an AI assistant.</strong> Assistant access (MCP) is off by default. Turn it on and an assistant you connect can read your transcripts, and <em>it sends what it reads to its AI provider</em>. Assistant access is separate from optional transcription uploads; enabling uploads also sends audio to the chosen transcription service. The other side of your calls and audio are separate opt-ins, and turning access off takes effect on the assistant&rsquo;s next request. <a href="mcp.html">Details</a></p>
         </div>
         <div class="honest">
           <span class="honest-icon" aria-hidden="true">↔</span>
-          <p><strong>Conversation viewing with rsRewind is an opt-in Mac preview.</strong> Compatible candidate builds can show local tuldMi transcript text beside screen history. tuldMi keeps the library and playback; audio does not move to rsRewind. The preview is not included in published tuldMi 0.8.0. <a href="replay.html">Read the connection and privacy guide</a>.</p>
+          <p><strong>Replay a conversation alongside your screen history.</strong> In the v0.9.0 Intel Mac preview, select a sentence to see what was on screen in a compatible rsRewind preview. You choose whether to connect. Recordings and playback stay in tuldMi. <a href="replay.html">Read the connection and privacy guide</a>.</p>
         </div>
         <p class="fineprint">This page keeps the same promise: no trackers, no analytics, and no third-party fonts or scripts. <a href="PRIVACY.html">The full privacy document <span aria-hidden="true">&rarr;</span></a></p>
       </div>
@@ -253,7 +253,7 @@
         <article><h3>Who said what</h3><p>Your mic and your computer&rsquo;s audio stay separate tracks, never mixed. Optionally, the other side is told apart as Speaker&nbsp;1, Speaker&nbsp;2&hellip;, renamable; voice fingerprints are never saved.</p></article>
         <article><h3>Local transcription</h3><p>Five Whisper models from 74&nbsp;MB to 547&nbsp;MB, English or about 99 languages. Download one; switch any time. Music is set aside, not transcribed as lyrics.</p></article>
         <article><h3>Never loses a word</h3><p>Recording keeps going while transcription catches up. Interrupted work resumes after a restart, and failed clips can be retried.</p></article>
-        <article><h3>Search and jump</h3><p>Filter by speaker source or date and jump straight to the words you remember. Desktop v0.8.0 renders a small window of rows as you scroll. Shift+click to select across the timeline, or copy a whole conversation.</p></article>
+        <article><h3>Search and jump</h3><p>Filter by speaker source or date and jump straight to the words you remember. The desktop app renders a small window of rows as you scroll. Shift+click to select across the timeline, or copy a whole conversation.</p></article>
         <article><h3>Playback</h3><p>A docked player with a scrubbable waveform and speed control for any audio you chose to keep.</p></article>
         <article><h3>Tray-first</h3><p>In the Windows tray or the Mac menu bar: runtime-drawn state icons, pause and resume, per-source status and backlog, launch at login if you want it.</p></article>
         <article><h3>Follows your devices</h3><p>Choose devices or follow the system default; tuldMi recovers automatically when a device disappears. On a Mac, system audio comes from every app, whichever speakers or headphones you use.</p></article>
@@ -280,7 +280,7 @@
         <div><p class="eyebrow">Download</p><h2 id="download-title">Installed in<br><em>a minute.</em></h2></div>
         <p>Windows uses a signed per-user installer. The Mac ZIP works on both Intel and Apple Silicon.</p>
       </div>
-      <p>Windows and Mac v0.8.0 include Phone Link. <a href="PRIVACY.html#upgrading-and-keeping-access">Back up your library</a> before upgrading. For shared storage, see the <a href="SERVER.html">homelab setup guide</a>.</p>
+      <p>The Windows installers and universal Mac ZIP below include Phone Link. For the separate <strong>v0.9.0 Intel Mac replay preview</strong>, <a href="replay.html#check-the-matching-builds">check both preview tags and checksums</a>. <a href="PRIVACY.html#upgrading-and-keeping-access">Back up your library</a> before upgrading. For shared storage, see the <a href="SERVER.html">homelab setup guide</a>.</p>
       <div class="install">
         <ol class="install-steps">
           <li><h3>Download</h3><p>Choose CPU for Windows if you&rsquo;re unsure, Vulkan for a compatible GPU, or the universal ZIP for Mac. Get the matching <code>.sha256</code> file.</p></li>
@@ -290,13 +290,13 @@
         </ol>
         <div class="install-side">
 <pre class="verify" aria-label="PowerShell commands to verify the Windows download"><span class="c"># Windows, in your Downloads folder</span>
-<span class="c"># Replace cpu with vulkan for the GPU version</span>
-$installer = Get-Item .\tuldMi_0.8.0_x64-cpu-setup.exe
+<span class="c"># Use the exact CPU or Vulkan installer filename</span>
+$installer = Get-Item -LiteralPath (Read-Host 'Installer filename')
 Get-AuthenticodeSignature -FilePath $installer.FullName
 Get-FileHash -Path $installer.FullName</pre>
 <pre class="verify" aria-label="Terminal command to verify the Mac download"><span class="c"># Mac, in Terminal, in your Downloads folder</span>
 shasum -a 256 -c tuldMi-macos-*-universal.zip.sha256</pre>
-          <a class="button primary wide" href="INSTALL.html#windows">Windows 0.8.0 installers and checksums <span aria-hidden="true">&darr;</span></a>
+          <a class="button primary wide" href="INSTALL.html#windows">Windows installers and checksums <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="phone-link.html#mac">Get tuldMi for Mac <span aria-hidden="true">&darr;</span></a>
           <a class="button ghost wide" href="android.html">Get tuldMi for Android <span aria-hidden="true">&rarr;</span></a>
           <a class="button ghost wide" href="phone-link.html#iphone">iPhone developer archive <span aria-hidden="true">&rarr;</span></a>

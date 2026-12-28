@@ -12,9 +12,11 @@ For the Debian 12 x64 source preview, see [Linux](#linux).
 
 On a Mac, skip to [macOS](#macos); the setup steps and everyday use are the same.
 
+For **local replay on Intel Macs**, see the [0.9.0 preview and matching rsRewind build](replay.md#check-the-matching-builds). Check that both releases and checksums are available before changing either app. The Windows installers and universal Mac ZIP on this page are 0.8.0.
+
 ## Before upgrading an existing desktop library
 
-Desktop 0.8.0 converts local history on first open. Quit older versions and the
+Desktop 0.8.0 and later convert older unencrypted local history on first open. Quit older versions and the
 connected assistants, protect a backup and leave space for a second database. See
 [upgrading and keeping access](PRIVACY.md#upgrading-and-keeping-access) before changing
 accounts or moving a library.
