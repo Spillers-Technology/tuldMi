@@ -67,6 +67,9 @@ Sign in to the same homelab account on both laptops and enable shared storage in
 
 ## Privacy
 
+The macOS preview can link conversations to rsRewind through a separate local opt-in. The
+[replay guide](docs/replay.md) covers compatibility, navigation and disconnecting.
+
 No telemetry or cloud dependency. Local mode only downloads models you explicitly choose,
 verified by SHA-256. Opt-in server mode uploads queued and future speech to your configured
 service using an OpenAI API key or Authentik sign-in for your own server; see

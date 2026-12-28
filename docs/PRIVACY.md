@@ -52,6 +52,13 @@ Settings → Privacy & data → *Open data folder* takes you there.
   request the local keys or read an unlocked session outside MCP. Give that access only to
   software you trust. Details in [the assistant guide](mcp.md).
 
+- **Local replay with rsRewind, off by default, in a macOS candidate preview.** It is not part of the published tuldMi 0.8.0 release. When you allow local replay in Privacy & data,
+  a compatible rsRewind can display local transcript text, including remote speakers and imports.
+  Other programs running under the same login can request text while the permission is enabled.
+  The apps use an inherited pipe on the same Mac. Audio stays in the tuldMi player. Screen recorders
+  can save visible conversations as pixels. Pause capture before displaying sensitive turns. Revoke access
+  from tuldMi or disconnect from rsRewind. AI assistant access is separate. [Replay guide](replay.md)
+
 ### Optional server processing
 
 Settings → Transcription → **Enable server uploads** opts in to sending **existing queued

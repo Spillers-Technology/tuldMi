@@ -109,6 +109,11 @@ The `remote` source is what the computer played. With both sources enabled, omit
 source filter to include mixed phone conversations labelled `conversation`.
 Transcripts are machine-made and can contain mistakes.
 
+Structured results preserve their existing time strings. Event and conversation ranges add
+`started_ms` and `ended_ms`, search hits add `at_ms`, and event segments add `at_ms` and
+`ended_ms`. These are signed Unix milliseconds for joining with screen history. [Local replay](replay.md)
+uses a separate access switch.
+
 If tuldMi isn't running, `pause_recording` says so; the launched copy exits at once without recording
 or showing anything.
 

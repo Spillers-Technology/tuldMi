@@ -4,6 +4,11 @@ All notable changes to tuldMi are documented here. Format: [Keep a Changelog](ht
 
 ## Unreleased
 
+- Settings → Updates shows the installed version and opens desktop downloads on request.
+
+- Add opt-in local conversation replay with a compatible macOS rsRewind preview. MCP listings
+  and segments also supply Unix millisecond timestamps alongside their existing time fields.
+
 - Launch the assistant server with `tuldmi mcp` from the desktop executable. After upgrading,
   [update the command in existing assistant connections](docs/mcp.md#connect-your-assistant).
   The speaker worker remains separate and existing privacy settings still apply.
