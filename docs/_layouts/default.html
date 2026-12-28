@@ -18,7 +18,7 @@
   <div class="shell">
     <nav aria-label="Documentation">
       <p class="nav-title">Using tuldMi</p>
-      {% assign guides = 'guide.md,INSTALL.md,PRIVACY.md,MODELS.md' | split: ',' %}
+      {% assign guides = 'guide.md,INSTALL.md,PRIVACY.md,replay.md,updates.md,MODELS.md' | split: ',' %}
       {% for path in guides %}
         {% assign guide = site.pages | where: 'path', path | first %}
         <a href="{{ guide.url | relative_url }}" {% if page.path == path %}aria-current="page"{% endif %}>{{ guide.title }}</a>
@@ -35,7 +35,7 @@
       <a href="https://github.com/Spillers-Technology/tuldMi/issues">Issues ↗</a>
     </nav>
     <main id="content">
-      <div class="status">First release · Windows 10/11 x64 · transcription runs on your computer; nothing is uploaded</div>
+      <div class="status">Desktop v0.8.0 · Windows 11 x64 · macOS 15.4+ preview · local encryption · optional uploads require your choice</div>
       {{ content }}
       <footer>MIT licensed ·<a href="https://github.com/Spillers-Technology/tuldMi/blob/main/docs/{{ page.path }}">Edit this page</a></footer>
     </main>
