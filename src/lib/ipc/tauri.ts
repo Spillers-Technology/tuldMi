@@ -44,6 +44,9 @@ export class TauriBackend implements Backend {
   storageStats = () => invoke<StorageStats>("storage_stats");
   openDataDir = () => invoke<void>("open_data_dir");
   mcpServerPath = () => invoke<string | null>("mcp_server_path");
+  takeReplayEvent = () => invoke<string | null>("take_replay_event");
+  rsrewindAvailable = () => invoke<boolean>("rsrewind_available");
+  showInRsrewind = (eventId: string, segmentId?: string) => invoke<void>("show_in_rsrewind", { eventId, segmentId });
   speakerModels = () => invoke<ModelInfo[]>("speaker_models");
   renameSpeaker = (id: string, label: string) => invoke<void>("rename_speaker", { id, label });
   separatePastRecordings = () => invoke<number>("separate_past_recordings");

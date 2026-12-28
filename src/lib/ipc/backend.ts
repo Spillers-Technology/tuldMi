@@ -23,6 +23,7 @@ export interface BackendEvents {
   "tuldmi://model-progress": ModelProgress;
   "tuldmi://notice": Notice;
   "tuldmi://navigate": NavigateRequest;
+  "replay-event-pending": null;
 }
 
 export type BackendEventName = keyof BackendEvents;
@@ -72,6 +73,9 @@ export interface Backend {
   openDataDir(): Promise<void>;
   /** The desktop executable for the mcp command, or null in a browser. */
   mcpServerPath(): Promise<string | null>;
+  takeReplayEvent?(): Promise<string | null>;
+  rsrewindAvailable?(): Promise<boolean>;
+  showInRsrewind?(eventId: string, segmentId?: string): Promise<void>;
   /** The two models speaker separation needs (download with downloadModel). */
   speakerModels(): Promise<ModelInfo[]>;
   /** Rename a separated remote speaker (kind "person"). */

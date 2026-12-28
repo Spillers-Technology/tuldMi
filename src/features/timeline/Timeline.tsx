@@ -9,7 +9,7 @@ import { isMac } from "../../lib/platform";
 import { DayIndex } from "./DayIndex";
 import { isTypingTarget, overlayOpen, plain } from "../../lib/keys";
 import { transition, useReducedMotion } from "../../lib/motion";
-import { useBackend, useStatus, useTimeline } from "../../state/hooks";
+import { useBackend, useSettings, useStatus, useTimeline } from "../../state/hooks";
 import { useUi } from "../../state/ui";
 import { EventRow, MusicKept } from "./EventRow";
 import { indexTimeline, type MusicGroup, type DaySummary } from "./timelineRows";
@@ -45,6 +45,23 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
   const conversationToCopy = selectedConversation ?? model.latest;
   const actions = useEventActions();
   const backend = useBackend();
+  const replayEnabled = useSettings().settings?.replayWithRsrewind;
+  const [replayError, setReplayError] = useState(false);
+  const [replayAvailable, setReplayAvailable] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setReplayAvailable(false);
+    if (replayEnabled) {
+      void backend.rsrewindAvailable?.().then((ok) => {
+        if (alive) setReplayAvailable(ok);
+      }).catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [backend, replayEnabled]);
+  const showInRsrewind = useCallback((eventId: string, segmentId?: string) => {
+    setReplayError(false);
+    void backend.showInRsrewind?.(eventId, segmentId).catch(() => setReplayError(true));
+  }, [backend]);
   const { busy: copyingHistory, prepared, copyPrepared, copyHistory } = useHistoryCopy();
   // The store keeps one contiguous suffix; a strictly earlier event also covers same-time ties.
   const hasLoadedSince = (from: number) =>
@@ -197,6 +214,7 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
       <QueueNotice />
       {events.length > 0 && (
         <div className="mx-auto flex w-full max-w-[820px] justify-end px-6 pt-2 max-[1100px]:px-4">
+          {replayError && <span role="alert" className="mr-2 text-sm text-danger">Could not open rsRewind.</span>}
           <TimeRangeCopy
             busy={copyingHistory}
             copyPrepared={prepared ? copyPrepared : undefined}
@@ -267,6 +285,7 @@ export function Timeline({ routeEventId }: { routeEventId?: string }) {
                   <EventRow ev={ev}
                     showLabel={!prev || speakerKeys(prev).last !== speakerKeys(ev).first}
                     showTime={!prev || clock(prev.startedAt) !== clock(ev.startedAt)}
+                    onReplay={replayEnabled && replayAvailable ? showInRsrewind : undefined}
                     selected={ui.selectedId === ev.id}
                     inRange={!!range && row.index >= range.start && row.index <= range.end}
                     speakerOrder={orderFor(row.conversation)}

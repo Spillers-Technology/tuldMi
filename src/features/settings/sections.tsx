@@ -385,6 +385,8 @@ export function PrivacySection() {
         </Row>
       </Group>
 
+      <LocalReplayGroup />
+
       <AssistantsGroup />
 
       <Group title="Danger zone">
@@ -416,6 +418,41 @@ export function PrivacySection() {
         }}
       />
     </>
+  );
+}
+
+function LocalReplayGroup() {
+  const { settings } = useSettings();
+  const save = usePatch();
+  if (!settings) return null;
+  return (
+    <Group title="Local replay">
+      <Row
+        label="Show my conversations in rsRewind"
+        htmlFor="local-replay"
+        description="Let rsRewind search and display local transcript text, including remote speakers and imported conversations. Other processes running under your login can request this text while enabled. Playback stays in tuldMi. Screen recorders can save visible conversations. Pause capture before viewing sensitive turns. AI assistant access is separate."
+      >
+        <Switch
+          id="local-replay"
+          label="Show my conversations in rsRewind"
+          checked={settings.replayWithRsrewind ?? false}
+          onCheckedChange={(enabled) => void save(enabled ? { replayWithRsrewind: true } : { replayWithRsrewind: false, preferRsrewindHistory: false })}
+        />
+      </Row>
+      <Row
+        label="Open history in rsRewind"
+        htmlFor="prefer-rsrewind-history"
+        description="Use rsRewind when choosing Open history in the tuldMi menu. Open tuldMi still takes you to its own timeline."
+      >
+        <Switch
+          id="prefer-rsrewind-history"
+          label="Open history in rsRewind"
+          checked={settings.preferRsrewindHistory ?? false}
+          disabled={!settings.replayWithRsrewind}
+          onCheckedChange={(prefer) => void save({ preferRsrewindHistory: prefer })}
+        />
+      </Row>
+    </Group>
   );
 }
 

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { createBackend } from "../lib/ipc";
-import { useRoute } from "../lib/router";
+import { navigate, useRoute } from "../lib/router";
 import { AppStore } from "../state/store";
 import { StoreProvider, useObservable, useSettings, useStore } from "../state/hooks";
 import { UiProvider } from "../state/ui";
@@ -58,6 +58,20 @@ function Root() {
   const route = useRoute();
   useTheme(settings?.theme);
   const demo = store.backend.kind === "demo";
+
+  const replayEnabled = settings?.onboardingComplete && settings.replayWithRsrewind;
+  useEffect(() => {
+    const backend = store.backend;
+    if (!replayEnabled || !backend.takeReplayEvent) return;
+    const reveal = () => {
+      void backend.takeReplayEvent?.().then((event) => {
+        if (event) navigate(`/timeline/${encodeURIComponent(event)}`);
+      }).catch(() => {});
+    };
+    const unsubscribe = backend.on("replay-event-pending", reveal);
+    reveal();
+    return unsubscribe;
+  }, [store, replayEnabled]);
 
   if (bootError) {
     return (

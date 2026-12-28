@@ -32,9 +32,10 @@ interface Props {
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
   onRange: (id: string) => void;
+  onReplay?: (eventId: string, segmentId?: string) => void;
 }
 
-export const EventRow = memo(function EventRow({ ev, showLabel, showTime, selected, inRange, speakerOrder, expanded, flash, arrived, onSelect, onToggle, onRange }: Props) {
+export const EventRow = memo(function EventRow({ ev, showLabel, showTime, selected, inRange, speakerOrder, expanded, flash, arrived, onSelect, onToggle, onRange, onReplay }: Props) {
   const reduced = useReducedMotion();
   const me = ev.source === "mic";
   const actions = useEventActions();
@@ -122,7 +123,7 @@ export const EventRow = memo(function EventRow({ ev, showLabel, showTime, select
                 transition={transition.panel}
                 className="overflow-hidden"
               >
-                <EventDetail ev={ev} avail={avail} order={speakerOrder} />
+                <EventDetail ev={ev} avail={avail} order={speakerOrder} onReplay={onReplay} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -258,7 +259,7 @@ function EventBody({ ev, runs, order, onRetry }: { ev: SpeechEvent; runs: Speake
   return <p className="selectable text-read text-text [text-wrap:pretty]">{eventText(ev)}</p>;
 }
 
-function EventDetail({ ev, avail, order }: { ev: SpeechEvent; avail: ReturnType<typeof audioAvailability>; order: Map<string, number> }) {
+function EventDetail({ ev, avail, order, onReplay }: { ev: SpeechEvent; avail: ReturnType<typeof audioAvailability>; order: Map<string, number>; onReplay?: Props["onReplay"] }) {
   const actions = useEventActions();
   const separated = isSeparated(ev);
   const player = usePlayer();
@@ -292,7 +293,14 @@ function EventDetail({ ev, avail, order }: { ev: SpeechEvent; avail: ReturnType<
                 >
                   +{mediaTime(s.startMs)}
                 </button>
-                <p className={`col-start-2 selectable text-read [text-wrap:pretty] transition-colors duration-[140ms] ${active ? "text-text" : isPlaying ? "text-muted" : "text-text"}`}>{s.text}</p>
+                <div className="col-start-2">
+                  <p className={`selectable text-read [text-wrap:pretty] transition-colors duration-[140ms] ${active ? "text-text" : isPlaying ? "text-muted" : "text-text"}`}>{s.text}</p>
+                  {onReplay && (
+                    <Button size="sm" variant="ghost" onClick={() => onReplay(ev.id, s.id)}>
+                      Show in rsRewind
+                    </Button>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -316,6 +324,11 @@ function EventDetail({ ev, avail, order }: { ev: SpeechEvent; avail: ReturnType<
         <Button size="sm" variant="ghost" icon={<Clock3 size={13} />} onClick={() => void actions.copyWithTimestamp(ev)} disabled={!eventText(ev)}>
           Copy with time
         </Button>
+        {onReplay && ev.segments.length <= 1 && (
+          <Button size="sm" variant="ghost" onClick={() => onReplay(ev.id, ev.segments[0]?.id)}>
+            Show in rsRewind
+          </Button>
+        )}
         {ev.audio && (
           <Button size="sm" variant="ghost" icon={<VolumeX size={13} />} onClick={() => void actions.deleteAudio(ev)}>
             Delete audio
