@@ -178,7 +178,8 @@ describe("transcript copy from the desktop routes", () => {
     if (source === "command palette") {
       fireEvent.keyDown(document.body, { key: "k", metaKey: true });
       fireEvent.change(await screen.findByLabelText("Search transcripts"), { target: { value: "Synthetic" } });
-      fireEvent.click(await screen.findByRole("option"));
+      // The palette debounces its query before rendering the async result.
+      fireEvent.click(await screen.findByRole("option", {}, { timeout: 5_000 }));
     } else {
       fireEvent.click(screen.getByText("Review oldest"));
     }

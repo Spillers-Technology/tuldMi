@@ -38,7 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      - run: npx vitest run --isolate --maxWorkers=2 --testTimeout=30000
+      - run: npx vitest run --isolate --maxWorkers=1 --testTimeout=30000
       - name: Verify real synthetic speech and CPU fallback
         run: bash scripts/verify-macos-gpu.sh auto
       - name: Build the Intel app and disk image
