@@ -407,3 +407,227 @@ fn access_and_recording_limits_are_enforced_while_connected() {
     assert!(!client.tools().contains(&"get_audio".into()));
     client.finish();
 }
+
+const REPLAY_BASE: i64 = 1_796_126_400_000;
+const REPLAY_OFFSETS: [i64; 3] = [10_125, 22_375, 40_625];
+const REPLAY_TEXT: [&str; 3] = [
+    "There's the error again.",
+    "I paused screen capture before switching to the private dashboard.",
+    "The retest passed after the cache reset.",
+];
+
+fn replay_history(dir: &Path) -> [Uuid; 3] {
+    let store = Store::open(dir).unwrap();
+    let session = store.start_session(REPLAY_BASE).unwrap();
+    let speaker = store
+        .create_person_speaker("Jordan", 1, REPLAY_BASE)
+        .unwrap();
+    std::array::from_fn(|i| {
+        let at = REPLAY_BASE + REPLAY_OFFSETS[i];
+        let event = store
+            .insert_event(&NewEvent {
+                session_id: session.id,
+                source: Source::System,
+                started_at: at - 125,
+                ended_at: at + 2_000,
+                audio: None,
+            })
+            .unwrap();
+        store
+            .save_transcript_with_speakers(
+                event.id,
+                &[NewSegment {
+                    start_ms: 125,
+                    end_ms: 2_125,
+                    text: REPLAY_TEXT[i].into(),
+                    confidence: None,
+                    speaker_id: Some(speaker.id),
+                }],
+                Some("en"),
+                "fixture",
+                SpeakersState::Done,
+            )
+            .unwrap();
+        event.id
+    })
+}
+
+fn enable_local_replay(dir: &Path, enabled: bool) {
+    let store = Store::open(dir).unwrap();
+    let mut settings = store.load_settings().unwrap();
+    settings.replay_with_rsrewind = enabled;
+    store.save_settings(&settings).unwrap();
+}
+
+// Mac Keychain headless tests can invoke the same dispatch as the bundled binary via test identity.
+#[cfg(target_os = "macos")]
+#[path = "../src/replay.rs"]
+mod replay_dispatch;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "child process for headless Keychain fixtures"]
+fn local_replay_fixture_server() {
+    let Some(dir) = std::env::var_os("TULDMI_REPLAY_CHILD") else {
+        return;
+    };
+    let args = [std::ffi::OsString::from("--data-dir"), dir];
+    assert_eq!(
+        replay_dispatch::run(args.into_iter()),
+        std::process::ExitCode::SUCCESS
+    );
+}
+
+fn local_replay(dir: &Path, request: Value) -> Value {
+    let headless =
+        cfg!(target_os = "macos") && std::env::var_os("TULDMI_HEADLESS_KEYCHAIN_TESTS").is_some();
+    let mut command = if headless {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "local_replay_fixture_server",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("TULDMI_REPLAY_CHILD", dir);
+        cmd
+    } else {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tuldmi"));
+        cmd.args(["local-replay-v1", "--data-dir"]).arg(dir);
+        cmd
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    if headless {
+        let line = String::from_utf8(output.stdout).unwrap();
+        let start = line.find("{\"version\":").unwrap();
+        return serde_json::Deserializer::from_str(&line[start..])
+            .into_iter()
+            .next()
+            .unwrap()
+            .unwrap();
+    }
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn local_replay_boundary_and_mcp_precise_time() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        local_replay(dir.path(), json!({"op": "status"}))["status"],
+        "missing_history"
+    );
+    let events = replay_history(dir.path());
+    let at = REPLAY_BASE + REPLAY_OFFSETS[0];
+    let window = json!({"op": "window", "from_ms": at, "to_ms": at});
+    assert_eq!(
+        local_replay(dir.path(), window.clone())["status"],
+        "disabled"
+    );
+
+    let mut mcp = Client::ready(dir.path());
+    assert_eq!(mcp.tools(), vec!["get_status"]);
+    enable_local_replay(dir.path(), true);
+    assert_eq!(
+        mcp.tools(),
+        vec!["get_status"],
+        "local replay does not enable MCP"
+    );
+    let turn = local_replay(dir.path(), window.clone());
+    assert_eq!(turn["status"], "ready");
+    assert_eq!(turn["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(turn["turns"][0]["start_ms"], at);
+    assert_eq!(turn["turns"][0]["event_id"], events[0].to_string());
+    assert_eq!(turn["turns"][0]["speaker"], "Jordan");
+    assert_eq!(turn["turns"][0]["audio"], false);
+    let overlapping_end = local_replay(
+        dir.path(),
+        json!({"op": "window", "from_ms": at + 2_000, "to_ms": at + 2_000}),
+    );
+    assert_eq!(overlapping_end["turns"].as_array().unwrap().len(), 1);
+    let silence = local_replay(
+        dir.path(),
+        json!({"op": "window", "from_ms": at + 2_001, "to_ms": at + 2_001}),
+    );
+    assert_eq!(silence["turns"], json!([]));
+    let search = local_replay(
+        dir.path(),
+        json!({"op": "search", "query": "the error again"}),
+    );
+    assert_eq!(search["turns"][0]["event_id"], events[0].to_string());
+    assert_eq!(search["turns"][0]["start_ms"], at);
+
+    enable_local_replay(dir.path(), false);
+    assert_eq!(local_replay(dir.path(), window.clone())["turns"], json!([]));
+    set(
+        dir.path(),
+        McpSettings {
+            enabled: true,
+            include_remote: true,
+            allow_audio: false,
+            max_age_days: 0,
+        },
+    );
+    assert_eq!(
+        local_replay(dir.path(), window.clone())["status"],
+        "disabled",
+        "MCP does not enable local replay"
+    );
+    let conversation = mcp.call(
+        "conversation_at",
+        json!({"time": "2026-12-01T12:00:10.125Z"}),
+    );
+    assert_eq!(
+        conversation["structuredContent"]["conversation"]["started_ms"],
+        at - 125
+    );
+    for (i, id) in events.into_iter().enumerate() {
+        let response = mcp.call("get_event", json!({"id": id}));
+        assert_eq!(
+            response["structuredContent"]["event"]["segments"][0]["at_ms"],
+            REPLAY_BASE + REPLAY_OFFSETS[i]
+        );
+    }
+    mcp.finish();
+
+    enable_local_replay(dir.path(), true);
+    Store::open(dir.path())
+        .unwrap()
+        .delete_event(events[0])
+        .unwrap();
+    assert_eq!(local_replay(dir.path(), window)["turns"], json!([]));
+    let invalid = local_replay(
+        dir.path(),
+        json!({"op": "window", "from_ms": 0, "to_ms": 300_001}),
+    );
+    assert_eq!(invalid["status"], "bad_request");
+}
+
+#[test]
+#[ignore = "writes a synthetic replay library only to an explicit new destination"]
+fn make_support_replay_fixture() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("TULDMI_REPLAY_FIXTURE_DIR").expect("set TULDMI_REPLAY_FIXTURE_DIR"),
+    );
+    std::fs::create_dir(&dir).expect("fixture destination must be new");
+    replay_history(&dir);
+    let include_remote = !std::env::var("TULDMI_REPLAY_REMOTE").is_ok_and(|value| value == "off");
+    set(
+        &dir,
+        McpSettings {
+            enabled: true,
+            include_remote,
+            allow_audio: false,
+            max_age_days: 0,
+        },
+    );
+    enable_local_replay(&dir, true);
+}

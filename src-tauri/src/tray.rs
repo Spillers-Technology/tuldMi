@@ -35,6 +35,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "tuldMi", false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Start recording", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open tuldMi", true, None::<&str>)?;
+    let history = MenuItem::with_id(app, "history", "Open history", true, None::<&str>)?;
     let mic = MenuItem::with_id(app, "mic", "Microphone", false, None::<&str>)?;
     let system = MenuItem::with_id(app, "system", "System audio", false, None::<&str>)?;
     let backlog = MenuItem::with_id(app, "backlog", "Transcription", false, None::<&str>)?;
@@ -47,6 +48,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &toggle,
             &open,
+            &history,
             &PredefinedMenuItem::separator(app)?,
             &mic,
             &system,
@@ -66,6 +68,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "toggle" => crate::toggle_pause(app),
             "open" => crate::window::show_main(app),
+            "history" => crate::commands::open_preferred_history(app),
             "settings" => {
                 crate::window::show_main(app);
                 let _ = app.emit(NAVIGATE, Navigate { view: "settings", section: None });

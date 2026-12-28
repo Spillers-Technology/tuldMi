@@ -382,6 +382,10 @@ pub struct Settings {
     pub theme: Theme,
     /// What AI assistants may read through `tuldmi mcp`. Off by default.
     pub mcp: McpSettings,
+    /// Explicit permission to show local transcript text in rsRewind.
+    pub replay_with_rsrewind: bool,
+    /// Where the tuldMi menu opens history when replay access is enabled.
+    pub prefer_rsrewind_history: bool,
     /// Separate remote speakers (needs the two speaker models). Off by default.
     pub speakers_enabled: bool,
     /// Keep music as a collapsed "Music" row instead of transcribing lyrics (the sound
@@ -437,6 +441,8 @@ impl Default for Settings {
             .into(),
             theme: Theme::System,
             mcp: McpSettings::default(),
+            replay_with_rsrewind: false,
+            prefer_rsrewind_history: false,
             speakers_enabled: false,
             music_rejection: true,
         }

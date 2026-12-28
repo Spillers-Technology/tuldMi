@@ -22,6 +22,132 @@ fn id(s: &str) -> Res<Uuid> {
 }
 
 #[tauri::command]
+pub async fn take_replay_event(state: State<'_, AppState>) -> Res<Option<Uuid>> {
+    let mut pending = state
+        .replay_event
+        .lock()
+        .map_err(|_| "Replay navigation unavailable")?;
+    let event = pending.take();
+    Ok(event.filter(|_| state.engine.settings().replay_with_rsrewind))
+}
+
+fn rsrewind_executable() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    const MARKER: &[u8] = b"rsRewind local-replay-v1\n";
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        if home.is_absolute() {
+            roots.push(home.join("Applications"));
+        }
+    }
+    roots.into_iter().find_map(|root| {
+        let bundle = root.join("rsRewind.app");
+        let marker = bundle.join("Contents/Resources/replay-v1.marker");
+        let exe = bundle.join("Contents/MacOS/rsrewind");
+        let marker_meta = marker.symlink_metadata().ok()?;
+        if !marker_meta.is_file()
+            || marker_meta.len() != MARKER.len() as u64
+            || marker.canonicalize().ok()? != marker
+            || std::fs::read(&marker).ok().as_deref() != Some(MARKER)
+            || exe.canonicalize().ok()? != exe
+            || !exe.symlink_metadata().ok()?.is_file()
+        {
+            return None;
+        }
+        Some(exe)
+    })
+}
+
+#[tauri::command]
+pub async fn rsrewind_available(state: State<'_, AppState>) -> Res<bool> {
+    Ok(state.engine.settings().replay_with_rsrewind && rsrewind_executable().is_some())
+}
+
+#[tauri::command]
+pub async fn show_in_rsrewind(
+    state: State<'_, AppState>,
+    event_id: Uuid,
+    segment_id: Option<Uuid>,
+) -> Res<()> {
+    if !state.engine.settings().replay_with_rsrewind {
+        return Err("Enable local replay in Privacy & data first.".into());
+    }
+    let executable = rsrewind_executable().ok_or("A compatible rsRewind is unavailable.")?;
+    let event = state
+        .engine
+        .store()
+        .get_event(event_id)
+        .map_err(err)?
+        .ok_or("This event is no longer available.")?;
+    let time = match segment_id {
+        Some(id) => event
+            .segments
+            .iter()
+            .find(|segment| segment.id == id)
+            .and_then(|segment| event.started_at.checked_add(segment.start_ms))
+            .ok_or("This turn is no longer available.")?,
+        None => event.started_at,
+    };
+    tauri::async_runtime::spawn_blocking(move || open_rsrewind(executable, Some(time)))
+        .await
+        .map_err(|_| "Could not open rsRewind.".to_owned())?
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn open_preferred_history(app: &AppHandle) {
+    let settings = app
+        .try_state::<AppState>()
+        .map(|state| state.engine.settings());
+    if settings
+        .is_some_and(|settings| settings.replay_with_rsrewind && settings.prefer_rsrewind_history)
+        && let Some(executable) = rsrewind_executable()
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if open_rsrewind(executable, None).is_err() {
+                let window_app = app.clone();
+                let _ = app.run_on_main_thread(move || show_own_history(&window_app));
+            }
+        });
+    } else {
+        show_own_history(app);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_own_history(app: &AppHandle) {
+    use tauri::Emitter;
+    crate::window::show_main(app);
+    let _ = app.emit(
+        crate::events::NAVIGATE,
+        crate::events::Navigate {
+            view: "timeline",
+            section: None,
+        },
+    );
+}
+
+fn open_rsrewind(executable: PathBuf, time: Option<i64>) -> Res<()> {
+    let mut command = std::process::Command::new(executable);
+    command.arg("ui");
+    if let Some(time) = time {
+        command.args(["--at-ms", &time.to_string()]);
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|_| "Could not open rsRewind.".to_owned())?
+        .success()
+        .then_some(())
+        .ok_or_else(|| "rsRewind could not open this time.".to_owned())
+}
+
+#[tauri::command]
 pub async fn get_status(state: State<'_, AppState>) -> Res<CaptureStatus> {
     Ok(state.engine.status())
 }

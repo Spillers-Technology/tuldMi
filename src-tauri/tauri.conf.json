@@ -48,6 +48,7 @@
       "icons/icon.ico"
     ],
     "resources": {
+      "replay-v1.marker": "replay-v1.marker",
       "resources/ggml-silero-v6.2.0.bin": "ggml-silero-v6.2.0.bin",
       "resources/ced-tiny-audioset.int8.onnx": "ced-tiny-audioset.int8.onnx",
       "resources/audioset-labels.csv": "audioset-labels.csv",

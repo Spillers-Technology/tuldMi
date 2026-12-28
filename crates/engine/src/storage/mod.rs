@@ -21,6 +21,8 @@ use crate::{Error, Result};
 mod device;
 mod paths;
 mod read;
+mod replay;
+pub use replay::ReplayTurn;
 mod search;
 mod vault;
 

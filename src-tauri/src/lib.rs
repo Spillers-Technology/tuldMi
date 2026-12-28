@@ -32,14 +32,44 @@ pub struct AppState {
     pub engine: Arc<Engine>,
     pub data_dir: PathBuf,
     phone_link: tokio::sync::Mutex<Option<tuldmi_phone_link::Receiver>>,
+    replay_event: std::sync::Mutex<Option<uuid::Uuid>>,
     /// Keeps the non-blocking log writer alive for the process lifetime.
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
+}
+
+/// A replay launch carries only a canonical event id. A malformed replay command exits in main.
+pub fn replay_target<T: AsRef<std::ffi::OsStr>>(
+    mut args: impl Iterator<Item = T>,
+) -> Option<uuid::Uuid> {
+    let arg = args.next()?;
+    let raw = arg.as_ref().to_str()?;
+    let id = uuid::Uuid::parse_str(raw).ok()?;
+    (raw.eq_ignore_ascii_case(&id.to_string()) && args.next().is_none()).then_some(id)
+}
+
+fn replay_launch() -> Option<uuid::Uuid> {
+    let mut args = std::env::args_os().skip(1);
+    (args.next()?.as_os_str() == "--replay-event")
+        .then(|| replay_target(args))
+        .flatten()
 }
 
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == PAUSE_ARG) {
+            if args.get(1).is_some_and(|arg| arg == "--replay-event") {
+                if let Some(id) = replay_target(args.iter().skip(2))
+                    && let Some(state) = app.try_state::<AppState>()
+                    && state.engine.settings().replay_with_rsrewind
+                {
+                    use tauri::Emitter;
+                    if let Ok(mut target) = state.replay_event.lock() {
+                        *target = Some(id);
+                    }
+                    window::show_main(app);
+                    let _ = app.emit_to("main", "replay-event-pending", ());
+                }
+            } else if args.iter().any(|a| a == PAUSE_ARG) {
                 let ack = args
                     .iter()
                     .position(|a| a == PAUSE_ACK_ARG)
@@ -94,6 +124,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             updates::open_update_guide,
+            commands::take_replay_event,
+            commands::show_in_rsrewind,
+            commands::rsrewind_available,
             phone_link::start_phone_link,
             phone_link::phone_link_status,
             phone_link::cancel_phone_link,
@@ -236,6 +269,19 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     if std::env::args().any(|a| a == PAUSE_ARG) {
         std::process::exit(PAUSE_NOT_RUNNING);
     }
+    let replay = replay_launch();
+    if replay.is_some() {
+        let allowed = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .and_then(|dir| tuldmi_engine::storage::Store::open_read_only(&dir).ok())
+            .and_then(|store| store.load_settings().ok())
+            .is_some_and(|settings| settings.replay_with_rsrewind);
+        if !allowed {
+            std::process::exit(2);
+        }
+    }
     // The main window is configured with `create: false` and built here, after the `--pause`
     // exit above, so asking a tuldMi that isn't running to pause never starts a WebView.
     let mut config = app
@@ -298,7 +344,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         EngineConfig {
             data_dir: data_dir.clone(),
             vad_model_path,
-            suppress_autostart: false,
+            suppress_autostart: replay.is_some(),
             speaker_worker: commands::sidecar("tuldmi-speakers"),
             sound_model,
         },
@@ -311,6 +357,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         engine: engine.clone(),
         data_dir,
         phone_link: tokio::sync::Mutex::new(None),
+        replay_event: std::sync::Mutex::new(replay),
         _log_guard: guard,
     });
 

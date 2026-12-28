@@ -394,7 +394,9 @@ fn event_json(event: &SpeechEvent, max_chars: usize) -> Value {
         "source": origin_name(event.source, event.mixed),
         "started": time_text(event.started_at),
         "ended": time_text(event.ended_at),
-        "seconds": (event.ended_at - event.started_at).max(0) as f64 / 1000.0,
+        "started_ms": event.started_at,
+        "ended_ms": event.ended_at,
+        "seconds": event.ended_at.saturating_sub(event.started_at).max(0) as f64 / 1000.0,
         "status": event.status.as_str(),
         "language": event.language,
         "speakers": speakers(event),
@@ -430,7 +432,7 @@ fn search(store: &Store, ceiling: &Ceiling, args: &Value, now: chrono::DateTime<
         .filter(|hit| ceiling.admits(hit.source, hit.at))
         .map(|hit| {
             let snippet = hit.snippet.replace([HIGHLIGHT_START, HIGHLIGHT_END], "**");
-            json!({ "event": hit.event_id.to_string(), "source": origin_name(hit.source, hit.mixed), "speaker": hit.speaker, "at": time_text(hit.at), "snippet": snippet })
+            json!({ "event": hit.event_id.to_string(), "source": origin_name(hit.source, hit.mixed), "speaker": hit.speaker, "at": time_text(hit.at), "at_ms": hit.at, "snippet": snippet })
         })
         .collect();
     let mut text = format!("{} match(es).", matches.len());
@@ -529,7 +531,7 @@ fn conversation_at(store: &Store, ceiling: &Ceiling, args: &Value, now: chrono::
     let json_events: Vec<Value> = shown.iter().map(|e| event_json(e, MAX_LISTED_CHARS)).collect();
     ok(
         text,
-        json!({ "conversation": { "started": time_text(started), "ended": time_text(ended), "events": json_events }, "truncated": truncated }),
+        json!({ "conversation": { "started": time_text(started), "ended": time_text(ended), "started_ms": started, "ended_ms": ended, "events": json_events }, "truncated": truncated }),
         shown.len(),
     )
 }
@@ -557,10 +559,16 @@ fn get_event(store: &Store, ceiling: &Ceiling, args: &Value) -> ToolResult {
             truncated = true;
             break;
         }
+        let Some(at) = event.started_at.checked_add(s.start_ms) else {
+            continue;
+        };
+        let Some(ended) = event.started_at.checked_add(s.end_ms) else {
+            continue;
+        };
         let (text, cut_here) = cut(s.text.trim().to_string(), budget);
         budget -= text.chars().count();
         truncated |= cut_here;
-        segments.push(json!({ "at": time_text(event.started_at + s.start_ms), "seconds_into_event": s.start_ms as f64 / 1000.0, "speaker": segment_speaker(s), "text": text }));
+        segments.push(json!({ "at": time_text(at), "at_ms": at, "ended_ms": ended, "seconds_into_event": s.start_ms as f64 / 1000.0, "speaker": segment_speaker(s), "text": text }));
     }
     let mut value = event_json(&event, MAX_EVENT_CHARS);
     value["segments"] = json!(segments);
