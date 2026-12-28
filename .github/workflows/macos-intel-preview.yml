@@ -37,6 +37,8 @@ jobs:
           targets: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npx vitest run --isolate --maxWorkers=2 --testTimeout=30000
       - name: Verify real synthetic speech and CPU fallback
         run: bash scripts/verify-macos-gpu.sh auto
       - name: Build the Intel app and disk image
@@ -61,6 +63,11 @@ jobs:
             test "$(lipo -archs "$binary")" = x86_64
           done
           test ! -e "$app/Contents/MacOS/tuldmi-mcp"
+          cmp src-tauri/replay-v1.marker "$app/Contents/Resources/replay-v1.marker"
+          empty="$(mktemp -d)"
+          printf '%s' '{"op":"status"}' | "$exe" local-replay-v1 --data-dir "$empty" |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"] == 1 and d["status"] == "missing_history" and d["turns"] == []'
+          test ! -e "$empty/tuldmi.db"
           test "$("$exe" mcp --version)" = "tuldmi mcp $version"
           test "$("$app/Contents/MacOS/tuldmi-speakers" --version)" = "tuldmi-speakers $version"
           set +e; "$exe" --pause; code=$?; set -e

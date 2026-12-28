@@ -424,7 +424,8 @@ export function PrivacySection() {
 function LocalReplayGroup() {
   const { settings } = useSettings();
   const save = usePatch();
-  if (!settings) return null;
+  // Unsupported desktops may revoke an existing grant but cannot opt in.
+  if (!settings || (!isMac() && !settings.replayWithRsrewind)) return null;
   return (
     <Group title="Local replay">
       <Row
@@ -448,7 +449,7 @@ function LocalReplayGroup() {
           id="prefer-rsrewind-history"
           label="Open history in rsRewind"
           checked={settings.preferRsrewindHistory ?? false}
-          disabled={!settings.replayWithRsrewind}
+          disabled={!isMac() || !settings.replayWithRsrewind}
           onCheckedChange={(prefer) => void save({ preferRsrewindHistory: prefer })}
         />
       </Row>
