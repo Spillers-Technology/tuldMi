@@ -4,7 +4,7 @@ title: Desktop updates
 
 # Desktop updates
 
-The Windows installers and universal Mac ZIP are **v0.8.0**. The [Intel Mac replay preview](replay.md#check-the-matching-builds) is **v0.9.0**. Updates stay manual on both versions. Opening the app makes no update request.
+The Windows installers and universal Mac ZIP are **v0.8.0**. The [Mac replay preview](replay.md#check-the-matching-builds) is **v0.9.0** with separate downloads for Apple Silicon and Intel. Updates stay manual on both versions. Opening the app makes no update request.
 
 In the 0.9.0 preview, **Settings → Updates → Check now** opens the download section in your browser. The site and any release links you follow receive ordinary browser connection details. You choose when to visit.
 

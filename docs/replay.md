@@ -4,20 +4,51 @@ title: Replay a conversation alongside rsRewind
 
 # Replay a conversation alongside rsRewind
 
-> **Intel Mac preview · macOS 15.4 or later.** This feature requires tuldMi 0.9.0 and rsRewind 0.3.0 with local replay support. The universal Mac ZIP for tuldMi 0.8.0 lacks this feature. Both products work independently.
+> **Apple Silicon and Intel Mac preview · macOS 15.4 or later.** This feature requires tuldMi 0.9.0 and rsRewind 0.3.0 with local replay support. The universal Mac ZIP for tuldMi 0.8.0 lacks this feature. Both products work independently.
 
 > **Coming from 0.7.0?** Quit tuldMi and connected assistants, then [protect a backup of the entire closed library](PRIVACY.md#upgrading-and-keeping-access) before opening a newer build. The first launch converts older local history to encrypted storage. Keep the original login and Keychain available. Verify search and playback before retiring the backup.
 
 ## Check the matching builds
 
-Look for these exact preview tags on both official release pages. The regular Windows installers and universal Mac ZIP stay on tuldMi 0.8.0.
+Open **Apple menu → About This Mac**. A chip name beginning with Apple M means [Apple Silicon](#apple-silicon). An Intel processor means [Intel](#intel). Choose both apps from the same section below.
 
-| Product | Preview tag |
-| --- | --- |
-| [tuldMi Intel preview and checksum](https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.9.0-20261228) | `intel-preview-0.9.0-20261228` |
-| [rsRewind Intel preview and checksum](https://github.com/spilloid/rsRewind/releases/tag/intel-preview-0.3.0-20261228) | `intel-preview-0.3.0-20261228` |
+If a file is missing, keep your current apps. A successful checksum confirms that your download matches the published file. These previews lack Apple notarization.
 
-For a trial, use a separate macOS account with synthetic history. An older recorder can capture visible transcript text. Pause it before showing any sensitive turns. If either release or its matching checksum is missing, keep your existing apps and wait for both builds. Before upgrading, quit both apps and connected assistants and [back up your closed library](PRIVACY.md#upgrading-and-keeping-access). Verify each download against its own checksum. For the Intel Mac disk image, run `shasum -a 256 -c tuldMi_0.9.0_x64.dmg.sha256` in the folder containing both files and check for `OK`. These builds use ad hoc signing and lack notarization. macOS may request recording permissions or Keychain access again.
+### Apple Silicon
+
+On an **M-series Mac** with macOS 15.4 or later, download each file and its matching `.sha256` from **Assets**.
+
+- [tuldMi 0.9.0 for Apple Silicon and checksum](https://github.com/Spillers-Technology/tuldMi/releases/tag/shared-library-preview-0.9.0-20261228) · `tuldMi_0.9.0_aarch64.dmg`
+- [rsRewind 0.3.0 for Apple Silicon and checksum](https://github.com/spilloid/rsRewind/releases/tag/shared-library-preview-0.3.0-20261228) · `rsRewind-0.3.0-macos-arm64.zip`
+
+In Terminal, run both commands in the download folder. Check that each prints `OK`.
+
+```sh
+shasum -a 256 -c tuldMi_0.9.0_aarch64.dmg.sha256
+shasum -a 256 -c rsRewind-0.3.0-macos-arm64.zip.sha256
+```
+
+Read [Before opening either app](#before-opening-either-app), then open the tuldMi disk image and unzip rsRewind.
+
+### Intel
+
+On an **Intel Mac** with macOS 15.4 or later, download each disk image and its matching `.sha256` from **Assets**.
+
+- [tuldMi 0.9.0 for Intel and checksum](https://github.com/Spillers-Technology/tuldMi/releases/tag/intel-preview-0.9.0-20261228) · `tuldMi_0.9.0_x64.dmg`
+- [rsRewind 0.3.0 for Intel and checksum](https://github.com/spilloid/rsRewind/releases/tag/intel-preview-0.3.0-20261228) · `rsrewind-v0.3.0-macos-x86_64.dmg`
+
+In Terminal, run both commands in the download folder. Check that each prints `OK`.
+
+```sh
+shasum -a 256 -c tuldMi_0.9.0_x64.dmg.sha256
+shasum -a 256 -c rsrewind-v0.3.0-macos-x86_64.dmg.sha256
+```
+
+## Before opening either app
+
+**Try the previews in a separate macOS account with synthetic history.** A second app copy under your regular login still opens the same library. Before upgrading, quit both apps and connected assistants and [back up your closed library](PRIVACY.md#upgrading-and-keeping-access). Opening the new tuldMi converts a 0.7.0 library in place.
+
+Both previews use ad hoc signing and lack Apple notarization. macOS may request recording permissions or Keychain access again. An older recorder can capture visible transcript text. Pause it before showing sensitive turns.
 
 ## Connect
 
